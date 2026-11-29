@@ -12,16 +12,6 @@ module Shoryuken
     # @return [Hash] the configuration options
     attr_reader :options
 
-    # Sets up a new EnvironmentLoader with the given options
-    #
-    # @param options [Hash] configuration options
-    # @option options [String] :config_file path to the configuration file
-    # @option options [Boolean] :rails whether to initialize Rails
-    # @option options [String] :logfile path to the log file
-    # @option options [Boolean] :verbose whether to enable verbose logging
-    # @option options [String] :require path to require workers from
-    # @option options [Integer] :concurrency number of concurrent workers
-    # @return [Shoryuken::EnvironmentLoader] the configured instance
     class << self
       # Sets up a new EnvironmentLoader with the given options
       #
