@@ -109,6 +109,8 @@ RSpec.configure do |config|
 
     Shoryuken.options[:exception_handlers] = []
 
+    Shoryuken.worker_executor = Shoryuken::Worker::DefaultExecutor
+
     TestWorker.get_shoryuken_options.clear
     TestWorker.get_shoryuken_options['queue'] = 'default'
 
