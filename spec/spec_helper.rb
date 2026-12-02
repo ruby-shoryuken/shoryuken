@@ -94,6 +94,8 @@ end
 
 RSpec.configure do |config|
   config.before do
+    Shoryuken::Logging.logger = Shoryuken.logger
+
     Shoryuken::Client.class_variable_set :@@queues, {}
 
     Shoryuken::Client.sqs = nil
