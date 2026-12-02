@@ -106,6 +106,9 @@ RSpec.configure do |config|
     Shoryuken.options[:daemon]      = nil
     Shoryuken.options[:logfile]     = nil
     Shoryuken.options[:queues]      = nil
+    Shoryuken.options[:groups]      = nil
+
+    Shoryuken.options[:polling_strategy] = nil
 
     Shoryuken.options[:exception_handlers] = []
 
