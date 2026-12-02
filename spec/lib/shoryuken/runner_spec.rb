@@ -36,6 +36,7 @@ RSpec.describe Shoryuken::Runner do
 
     it 'writes PID file with --pidfile' do
       pidfile = instance_double('File')
+      allow(File).to receive(:open).and_call_original
       expect(File).to receive(:open).with('/dev/null', 'w').and_yield(pidfile)
       expect(pidfile).to receive(:puts).with(Process.pid)
       cli.run(pidfile: '/dev/null')
