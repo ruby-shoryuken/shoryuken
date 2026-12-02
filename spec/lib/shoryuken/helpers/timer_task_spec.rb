@@ -352,7 +352,8 @@ RSpec.describe Shoryuken::Helpers::TimerTask do
       trace.enable
       begin
         first = Thread.new { timer.execute }
-        Thread.pass until parked && first.stop?
+        Thread.pass until first.stop?
+        expect(parked).to be(true)
         second = Thread.new { timer.execute }
         # Without the lock the second caller also passes the check and starts its own timer thread
         Thread.pass until second.stop?
