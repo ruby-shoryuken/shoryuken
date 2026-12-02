@@ -83,7 +83,7 @@ module Shoryuken
     def load
       Contracts::Options.new.validate!(Shoryuken.options)
       load_queues_and_workers
-      Contracts::PollingStrategies.new.validate!(Shoryuken.options)
+      validate_polling_strategies
       validate_queues
       validate_workers
     end
@@ -97,7 +97,7 @@ module Shoryuken
     def check
       Contracts::Options.new.validate!(Shoryuken.options)
       load_queues_and_workers
-      Contracts::PollingStrategies.new.validate!(Shoryuken.options)
+      validate_polling_strategies
 
       return ['No queues supplied'] if Shoryuken.ungrouped_queues.empty?
 
@@ -114,6 +114,17 @@ module Shoryuken
       prefix_active_job_queue_names
       parse_queues
       require_workers
+    end
+
+    # Checks that each polling strategy name resolves, from the options and from the groups added with
+    # {Options#add_group} in Ruby
+    #
+    # @return [void]
+    # @raise [Errors::InvalidPollingStrategyError] if a polling strategy name does not resolve
+    def validate_polling_strategies
+      contract = Contracts::PollingStrategies.new
+      contract.validate!(Shoryuken.options)
+      contract.validate!({ groups: Shoryuken.groups })
     end
 
     # Merges configuration file options with runtime options

@@ -55,13 +55,13 @@ module Shoryuken
           column.to_s.ljust(size_with_padding)
         end
 
-        # Outputs a failure message and optionally exits
+        # Prints a failure message to stderr and optionally exits
         #
         # @param msg [String] the failure message
         # @param quit [Boolean] whether to exit the program
         # @return [void]
         def fail_task(msg, quit: true)
-          say "[FAIL] #{msg}", :red
+          say_error "[FAIL] #{msg}", :red
           exit(1) if quit
         end
       end
