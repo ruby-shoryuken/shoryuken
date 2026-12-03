@@ -12,23 +12,23 @@ module Shoryuken
     # @return [Hash] the configuration options
     attr_reader :options
 
-    # Sets up a new EnvironmentLoader with the given options
-    #
-    # @param options [Hash] configuration options
-    # @option options [String] :config_file path to the configuration file
-    # @option options [Boolean] :rails whether to initialize Rails
-    # @option options [String] :logfile path to the log file
-    # @option options [Boolean] :verbose whether to enable verbose logging
-    # @option options [String] :require path to require workers from
-    # @option options [Integer] :concurrency number of concurrent workers
-    # @return [Shoryuken::EnvironmentLoader] the configured instance
-    def self.setup_options(options)
-      instance = new(options)
-      instance.setup_options
-      instance
-    end
-
     class << self
+      # Sets up a new EnvironmentLoader with the given options
+      #
+      # @param options [Hash] configuration options
+      # @option options [String] :config_file path to the configuration file
+      # @option options [Boolean] :rails whether to initialize Rails
+      # @option options [String] :logfile path to the log file
+      # @option options [Boolean] :verbose whether to enable verbose logging
+      # @option options [String] :require path to require workers from
+      # @option options [Integer] :concurrency number of concurrent workers
+      # @return [Shoryuken::EnvironmentLoader] the configured instance
+      def setup_options(options)
+        instance = new(options)
+        instance.setup_options
+        instance
+      end
+
       # Reads and parses a configuration file
       #
       # @param path [String, Pathname] path to the configuration file
@@ -43,14 +43,14 @@ module Shoryuken
           {}
         end
       end
-    end
 
-    # Loads the environment for Rails console usage
-    #
-    # @return [void]
-    def self.load_for_rails_console
-      instance = setup_options(config_file: Rails.root.join('config', 'shoryuken.yml'))
-      instance.load
+      # Loads the environment for Rails console usage
+      #
+      # @return [void]
+      def load_for_rails_console
+        instance = setup_options(config_file: Rails.root.join('config', 'shoryuken.yml'))
+        instance.load
+      end
     end
 
     # Initializes a new EnvironmentLoader with the given options
