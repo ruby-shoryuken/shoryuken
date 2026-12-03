@@ -8,8 +8,8 @@
 # backtrace; `start` exits before it processes the message waiting in the
 # queue.
 #
-# It used to pass `check` with "Configuration OK" and fail `start` with a
-# backtrace when the launcher built the managers.
+# It used to pass `check` with "Configuration OK"; `start` failed without the
+# key path when the launcher built the managers.
 
 setup_sqs
 

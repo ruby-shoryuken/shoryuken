@@ -61,9 +61,19 @@ module Shoryuken
         # @param quit [Boolean] whether to exit the program
         # @return [void]
         def fail_task(msg, quit: true)
-          say_error "[FAIL] #{msg}", :red
+          say_failure "[FAIL] #{msg}"
           exit(1) if quit
         end
+      end
+
+      private
+
+      # Prints a message to stderr, in red only when stderr is a terminal (Thor colours by stdout)
+      #
+      # @param msg [String] the message
+      # @return [void]
+      def say_failure(msg)
+        $stderr.puts($stderr.tty? ? set_color(msg, :red) : msg)
       end
     end
   end

@@ -100,6 +100,11 @@ Lint/AssignmentInCondition:
 
 # The processor re-raises everything after running the exception handlers; the manager
 # keeps it from reaching a custom launcher_executor's threads
+Style/StderrPuts:
+  Exclude:
+    # warn prints nothing under -W0, so a [FAIL] line must not depend on it
+    - 'bin/cli/base.rb'
+
 Lint/RescueException:
   Exclude:
     - 'lib/shoryuken/manager.rb'

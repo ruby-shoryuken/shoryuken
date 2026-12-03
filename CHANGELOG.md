@@ -2,10 +2,12 @@
 
 - Breaking: `shoryuken check` and `shoryuken sqs` print their `[FAIL]` lines to stderr, not stdout
   - The exit status stays 1. A script that reads the failure from stdout must read stderr
+  - `[FAIL]` lines of `check`, `sqs` and `start` are red only when stderr is a terminal, not when stdout is
 
-- Fix: `shoryuken check` and `shoryuken start` reject a `polling_strategy` passed to `Shoryuken.add_group` in Ruby
-  when it names no strategy, with `[FAIL] groups.<group>.polling_strategy ...` and exit status 1
-  - `check` passed with "Configuration OK" and `start` failed with a backtrace when it built the managers
+- Fix: `shoryuken check` rejects a `polling_strategy` passed to `Shoryuken.add_group` in Ruby when it names no
+  strategy, with `[FAIL] groups.<group>.polling_strategy ...` and exit status 1
+  - `check` passed with "Configuration OK"; `start` failed only when it built the managers. `start` now fails
+    before it, and its `[FAIL]` line names the key path
 
 - Breaking: The `aws` section of `config/shoryuken.yml` reaches a process that enqueues without running `shoryuken`
   (a raw worker's `perform_async`/`perform_in`/`perform_at`, the ActiveJob adapters) and `shoryuken sqs`, not only the

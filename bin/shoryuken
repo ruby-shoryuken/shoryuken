@@ -41,7 +41,7 @@ module Shoryuken
 
         Shoryuken::Runner.instance.run(opts.freeze)
       rescue Shoryuken::Errors::InvalidConfigurationError => e
-        say_error "[FAIL] #{e.message} (#{e.class})", :red
+        say_failure "[FAIL] #{e.message} (#{e.class})"
         exit 1
       end
 
