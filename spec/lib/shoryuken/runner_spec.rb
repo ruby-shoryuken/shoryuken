@@ -42,6 +42,48 @@ RSpec.describe Shoryuken::Runner do
       cli.run(pidfile: '/dev/null')
     end
 
+    context 'when the application traps TERM while it loads' do
+      let(:loader) { instance_double('Shoryuken::EnvironmentLoader') }
+      let(:app_handler_ran) { [] }
+
+      before do
+        allow(Shoryuken::EnvironmentLoader).to receive(:setup_options).and_return(loader)
+        allow(loader).to receive(:load) { trap('TERM') { app_handler_ran << true } }
+        allow(launcher).to receive(:start) { Process.kill('TERM', Process.pid) }
+        allow(cli.logger).to receive(:warn).and_call_original
+      end
+
+      it 'restores its handler and shuts down on TERM' do
+        Timeout.timeout(5) { expect { cli.run({}) }.to_not raise_error }
+
+        expect(app_handler_ran).to be_empty
+        expect(launcher).to have_received(:stop!)
+        expect(cli).to have_received(:exit).with(0)
+      end
+
+      it 'logs where the replaced handler was defined' do
+        messages = []
+        allow(cli.logger).to receive(:warn) { |&block| messages << block&.call }
+
+        Timeout.timeout(5) { cli.run({}) }
+
+        expect(messages.grep(/handler was replaced/)).to contain_exactly(
+          match(/\ATERM handler was replaced while loading the application \(by #{Regexp.escape(__FILE__)}:\d+\); /)
+        )
+      end
+    end
+
+    context 'when the application traps no signal while it loads' do
+      it 'logs no replaced handler warning' do
+        messages = []
+        allow(cli.logger).to receive(:warn) { |&block| messages << block&.call }
+
+        cli.run({})
+
+        expect(messages).not_to include(match(/handler was replaced/))
+      end
+    end
+
     context 'when USR1 arrives' do
       before do
         allow(launcher).to receive(:start) { Process.kill('USR1', Process.pid) }
