@@ -364,6 +364,10 @@
     `attempts` never exceeds `max_attempts`; the broad rescue is unchanged (the AWS SDK already retries
     throttling/5xx/networking internally) and now carries specs for retry, exhaustion, and the backoff schedule
 
+- Fix: Requiring `active_job/queue_adapters/shoryuken_adapter` or `shoryuken_concurrent_send_adapter` before
+  `shoryuken` no longer raises `NameError: uninitialized constant ActiveJob::QueueAdapters::ShoryukenAdapter`
+  - `require 'shoryuken'` with ActiveJob loaded now autoloads both adapter classes instead of requiring their files
+
 ## [7.0.4] - 2026-09-23
 
 - Fix: `shoryuken sqs dump`/`mv` no longer stop early on real SQS (mensfeld)
