@@ -1,9 +1,10 @@
 # frozen_string_literal: true
 
 # This spec tests that `shoryuken check` and `shoryuken sqs` print `[FAIL]` lines
-# to stderr, not stdout, and keep exit status 1. With stdout on a terminal and
-# stderr redirected, the `[FAIL]` lines of `check` and `start` carry no colour
-# codes.
+# to stderr, not stdout, and keep exit status 1. The `[FAIL]` lines of `check`
+# and `start` are red when stderr is a terminal, also with stdout redirected,
+# and carry no colour codes when stderr is redirected, also with stdout on a
+# terminal.
 #
 # It used to print them to stdout.
 
@@ -22,6 +23,19 @@ def write_tty_stdout_wrapper(dir)
 
     _master, slave = PTY.open
     $stdout.reopen(slave)
+    load ARGV.shift
+  RUBY
+  wrapper
+end
+
+def write_tty_stderr_wrapper(dir)
+  wrapper = File.join(dir, 'tty_stderr.rb')
+  File.write(wrapper, <<~RUBY)
+    require 'pty'
+
+    master, slave = PTY.open
+    $stderr.reopen(slave)
+    at_exit { $stdout.write(master.read_nonblock(65_536)) }
     load ARGV.shift
   RUBY
   wrapper
@@ -52,4 +66,17 @@ with_queue_and_dir do |queue, dir|
   assert_fail_on_stderr('start, stdout a tty', status, stdout, stderr, '')
   assert_includes(stderr, 'concurrency')
   refute(stderr.include?("\e["), "a redirected stderr must have no colour codes, got: #{stderr.inspect}")
+
+  wrapper = write_tty_stderr_wrapper(dir)
+  env = { 'TERM' => 'xterm', 'NO_COLOR' => '' }
+
+  status, stdout, = run_ruby_script_until_exit(wrapper, SHORYUKEN_BIN, 'check', '-q', queue, env: env, split: true)
+  assert_equal(1, status.exitstatus, "check must exit 1, got: #{stdout}")
+  assert_includes(stdout, "\e[31m[FAIL] No worker supplied for #{queue}", 'a terminal stderr must be red')
+
+  status, stdout, = run_ruby_script_until_exit(
+    wrapper, SHORYUKEN_BIN, 'start', '-q', queue, '-c', '0', env: env, split: true
+  )
+  assert_equal(1, status.exitstatus, "start must exit 1, got: #{stdout}")
+  assert_includes(stdout, "\e[31m[FAIL] ", 'a terminal stderr must be red')
 end

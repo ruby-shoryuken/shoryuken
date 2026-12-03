@@ -68,12 +68,13 @@ module Shoryuken
 
       private
 
-      # Prints a message to stderr, in red only when stderr is a terminal (Thor colours by stdout)
+      # Prints a message to stderr, in red only when stderr is a terminal. Thor's set_color checks stdout instead.
       #
       # @param msg [String] the message
       # @return [void]
       def say_failure(msg)
-        $stderr.puts($stderr.tty? ? set_color(msg, :red) : msg)
+        colour = $stderr.tty? && ENV['TERM'] != 'dumb' && ENV['NO_COLOR'].to_s.empty?
+        $stderr.puts(colour ? "\e[31m#{msg}\e[0m" : msg)
       end
     end
   end
