@@ -53,8 +53,8 @@
   instance (`worker.singleton_class.shoryuken_options_hash = ...`), as with Rails `class_attribute`
   - It returned the class options
 
-- Fix: A TERM or INT sent during the graceful stop of a TSTP or USR1 stops the process within `timeout`, plus up
-  to 1 s and the release requests when busy workers are killed
+- Fix: A TERM or INT sent during the graceful stop of a TSTP or USR1 stops the process within `timeout`, plus,
+  when busy workers are killed, up to 1 s and the requests that make their messages visible again
   - It waited for the graceful stop to end first, which waits for an in-flight long poll (up to `wait_time_seconds`)
     outside `timeout`
   - The lifecycle events and `stop_callback` still run once
@@ -306,8 +306,9 @@
     TERM/USR1 handlers exit right after the launcher stops, which killed the background send
   - `Launcher#stop`/`#stop!` now call `wait_for_pending_sends` on every loaded ActiveJob adapter that supports it
     (including adapters set on a single job class) after the executor shutdown
-  - The executor shutdown and the drain together stay within `timeout`, plus up to 1 s and the release requests when
-    busy workers are killed; a drain that runs out of time or fails is logged and does not break shutdown
+  - The executor shutdown and the drain together stay within `timeout`, plus, when busy workers are killed, up to
+    1 s and the requests that make their messages visible again; a drain that runs out of time or fails is logged
+    and does not break shutdown
 
 - Breaking: Drop support for Ruby 3.2 (EOL March 2026)
   - Minimum required Ruby version is now 3.3.0
@@ -594,7 +595,7 @@
 
 - Enhancement: Replace Concurrent::Hash with pure Ruby AtomicHash
   - Removes external dependency on concurrent-ruby for hash operations
-  - Introduces Shoryuken::Helpers::AtomicHash with every operation guarded by a Mutex (JRuby-safe)
+  - Introduces Shoryuken::Helpers::AtomicHash with every operation guarded by a Mutex
   - Ensures JRuby compatibility
   - [#866](https://github.com/ruby-shoryuken/shoryuken/pull/866)
   - [#867](https://github.com/ruby-shoryuken/shoryuken/pull/867)
