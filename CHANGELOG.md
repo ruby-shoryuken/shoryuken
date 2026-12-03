@@ -416,6 +416,11 @@
     `running?` check, or a saturated bounded custom `launcher_executor`), the rejected worker stayed counted as busy
   - With a bounded executor, dispatch stalled and the group silently stopped processing (#1029)
 
+- Fix: `Queue#send_messages` now logs every entry that failed in a batch send (mensfeld)
+  - SQS reports a failed entry (e.g. throttling, an oversize or malformed entry) in the response instead of
+    raising, and it was dropped with no log, also when sent by the ActiveJob adapter's `enqueue_all`
+  - Each failure is now logged as an error. The response is still returned unchanged
+
 ## [7.0.3] - 2026-07-10
 
 - Feature: `Shoryuken.active_job_fifo_message_deduplication` to opt out of FIFO dedup id generation (mensfeld)
@@ -484,6 +489,33 @@
     retried indefinitely (with the last interval repeated) instead of being deleted immediately
   - It now re-raises non-retryable exceptions so the message gets deleted. The classification is shared by
     both middlewares via `NonRetryableException.non_retryable?`
+
+- Fix: `auto_visibility_timeout` no longer fails every message when the queue's visibility timeout is 5 seconds or less (mensfeld)
+  - The extension timer was scheduled 5 seconds before the visibility timeout expired. For such timeouts that
+    interval was not positive, so `TimerTask` raised `ArgumentError` before the worker ran
+  - For such timeouts the visibility is now extended after half the timeout. With a timeout of 0 or less, a warning
+    is logged and the visibility is not extended. The worker runs in both cases
+
+- Fix: `shoryuken sqs requeue` and `mv` no longer crash on a message attribute with no string or binary value (mensfeld)
+  - Sizing such an attribute (e.g. a list-type attribute) raised a `TypeError` and aborted the whole batch. It is now
+    sized as 0 bytes
+
+- Fix: The visibility-extension timer of `auto_visibility_timeout` now runs at normal thread priority (mensfeld)
+  - It inherited the worker thread's lowered priority (`Shoryuken.thread_priority`, default -1). Under CPU contention
+    a delayed extension could miss the visibility timeout, so SQS delivered the message again while it was still
+    being processed
+
+- Fix: Every class registered with `CurrentAttributes.persist` is now reset after each job (mensfeld)
+  - Only the classes whose key was in the message were reset. A value set during a job whose message had no key for
+    a class (e.g. enqueued before `persist` was configured, or by another producer) leaked into the next job on the
+    same worker thread
+
+- Fix: A FIFO queue without a batch worker now receives one message at a time also when its queue options set
+  `max_number_of_messages` (mensfeld)
+  - That option (e.g. from a custom polling strategy) replaced the one-message cap, so SQS could return several
+    messages of one message group, and they were processed in parallel, out of order
+  - The cap is now applied after the queue options, so they can lower the count but not raise it. The built-in
+    polling strategies are not affected
 
 - Enhancement: Use dynamic Ruby warning category opt-in in test helpers (mensfeld)
   - Test helpers enable all non-deprecated, non-experimental warning categories via `Warning.categories`
