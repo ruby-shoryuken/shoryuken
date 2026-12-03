@@ -53,7 +53,8 @@
   instance (`worker.singleton_class.shoryuken_options_hash = ...`), as with Rails `class_attribute`
   - It returned the class options
 
-- Fix: A TERM or INT sent during the graceful stop of a TSTP or USR1 stops the process within `timeout`
+- Fix: A TERM or INT sent during the graceful stop of a TSTP or USR1 stops the process within `timeout`, plus,
+  when busy workers are killed, up to 1 s and the requests that make their messages visible again
   - It waited for the graceful stop to end first, which waits for an in-flight long poll (up to `wait_time_seconds`)
     outside `timeout`
   - The lifecycle events and `stop_callback` still run once
@@ -305,8 +306,9 @@
     TERM/USR1 handlers exit right after the launcher stops, which killed the background send
   - `Launcher#stop`/`#stop!` now call `wait_for_pending_sends` on every loaded ActiveJob adapter that supports it
     (including adapters set on a single job class) after the executor shutdown
-  - The executor shutdown and the drain together stay within `timeout`; a drain that runs out of time or fails is
-    logged and does not break shutdown
+  - The executor shutdown and the drain together stay within `timeout`, plus, when busy workers are killed, up to
+    1 s and the requests that make their messages visible again; a drain that runs out of time or fails is logged
+    and does not break shutdown
 
 - Breaking: Drop support for Ruby 3.2 (EOL March 2026)
   - Minimum required Ruby version is now 3.3.0
@@ -609,7 +611,7 @@
   - Users on Ruby 3.1 should upgrade or remain on Shoryuken 6.x
 
 - Breaking: Remove support for Rails versions older than 7.2
-  - Rails 7.0 and 7.1 have reached end-of-life (April 2025) and are no longer supported
+  - Rails 7.0 (April 2025) and 7.1 (October 2025) have reached end-of-life and are no longer supported
   - Supported Rails versions: 7.2, 8.0, and 8.1
   - Users on older Rails versions should upgrade or remain on Shoryuken 6.x
 
@@ -625,8 +627,8 @@
 
 - Enhancement: Replace Concurrent::Hash with pure Ruby AtomicHash
   - Removes external dependency on concurrent-ruby for hash operations
-  - Introduces Shoryuken::Helpers::AtomicHash with mutex-protected writes and concurrent reads
-  - Ensures JRuby compatibility while maintaining high performance for read-heavy workloads
+  - Introduces Shoryuken::Helpers::AtomicHash with every operation guarded by a Mutex
+  - Ensures JRuby compatibility
   - [#866](https://github.com/ruby-shoryuken/shoryuken/pull/866)
   - [#867](https://github.com/ruby-shoryuken/shoryuken/pull/867)
   - [#868](https://github.com/ruby-shoryuken/shoryuken/pull/868)
@@ -670,14 +672,6 @@
 - Fix integration tests by updating aws-sdk-sqs and replacing moto with LocalStack
   - [#782](https://github.com/ruby-shoryuken/shoryuken/pull/782)
   - [#783](https://github.com/ruby-shoryuken/shoryuken/pull/783)
-
-- Breaking: Remove support of Ruby versions older than 3.1
-  - [#783](https://github.com/ruby-shoryuken/shoryuken/pull/783)
-  - [#850](https://github.com/ruby-shoryuken/shoryuken/pull/850)
-
-- Breaking: Remove support of Rails versions older than 7.0
-  - [#783](https://github.com/ruby-shoryuken/shoryuken/pull/783)
-  - [#850](https://github.com/ruby-shoryuken/shoryuken/pull/850)
 
 - Breaking: Require `aws-sdk-sqs` `>=` `1.66`:
   - [#783](https://github.com/ruby-shoryuken/shoryuken/pull/783)
