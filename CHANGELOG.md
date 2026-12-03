@@ -1,5 +1,12 @@
 ## [Unreleased]
 
+- Fix: `shoryuken start` traps INT, TERM, USR1, TSTP and TTIN again after it loads the application (Rails or the `-r`
+  files), and logs a warning that names where a replaced handler was defined
+  - A gem or initializer that trapped a signal when it was required replaced Shoryuken's handler: TERM then skipped the
+    shutdown, and in-flight messages waited out their visibility timeout. aws-advanced-ruby-driver-wrapper 1.1.0
+    did this with INT and TERM
+  - An application handler for these signals no longer runs in `shoryuken start`
+
 - Breaking: `shoryuken check`, `shoryuken sqs` and the daemonize check of `shoryuken start` (`-d` without `-L`)
   print their `[FAIL]` lines to stderr, not stdout
   - The exit status stays 1. A script that reads the failure from stdout must read stderr

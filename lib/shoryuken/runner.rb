@@ -18,6 +18,10 @@ module Shoryuken
     GRACEFUL_STOP_DONE = 'GRACEFUL_STOP_DONE'
     private_constant :GRACEFUL_STOP_DONE
 
+    # Signals the runner traps and handles on its main thread
+    SIGNALS = %w[INT TERM USR1 TSTP TTIN].freeze
+    private_constant :SIGNALS
+
     # @return [Shoryuken::Launcher, nil] the launcher instance, or nil if not yet initialized
     attr_reader :launcher
 
@@ -35,13 +39,7 @@ module Shoryuken
       @graceful_stop_done = false
       @exit_after_graceful_stop = false
 
-      %w[INT TERM USR1 TSTP TTIN].each do |sig|
-        trap sig do
-          @self_write.puts(sig)
-        end
-      rescue ArgumentError
-        puts "Signal #{sig} not supported"
-      end
+      trap_signals
 
       loader = EnvironmentLoader.setup_options(options)
 
@@ -49,6 +47,8 @@ module Shoryuken
       write_pid(Shoryuken.options)
 
       loader.load
+
+      restore_signal_traps
 
       initialize_concurrent_logger
 
@@ -75,6 +75,46 @@ module Shoryuken
     end
 
     private
+
+    # Traps the signals, so that one that arrives while the application loads waits in the pipe until the launcher
+    # runs
+    #
+    # @return [void]
+    def trap_signals
+      @signal_handlers = {}
+
+      SIGNALS.each do |sig|
+        handler = proc { @self_write.puts(sig) }
+        trap(sig, handler)
+        @signal_handlers[sig] = handler
+      rescue ArgumentError
+        puts "Signal #{sig} not supported"
+      end
+    end
+
+    # Traps the signals again after the application has loaded. A gem or initializer that traps INT or TERM when it
+    # is required replaces the runner's handler, and the process then skips the graceful shutdown.
+    #
+    # @return [void]
+    def restore_signal_traps
+      @signal_handlers.each do |sig, handler|
+        previous = trap(sig, handler)
+        next if previous.equal?(handler)
+
+        logger.warn do
+          "#{sig} handler was replaced while loading the application (#{describe_signal_handler(previous)}); " \
+            'Shoryuken restored its own'
+        end
+      end
+    end
+
+    # @param handler [Proc, String, nil] a handler returned by trap
+    # @return [String] where the handler was defined, or the command it runs
+    def describe_signal_handler(handler)
+      location = handler.source_location if handler.respond_to?(:source_location)
+
+      location ? "by #{location.join(':')}" : "with #{handler.inspect}"
+    end
 
     # Initializes the Concurrent Ruby logger
     #
