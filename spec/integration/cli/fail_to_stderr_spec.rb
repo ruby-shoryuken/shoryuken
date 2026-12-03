@@ -3,8 +3,8 @@
 # This spec tests that `shoryuken check` and `shoryuken sqs` print `[FAIL]` lines
 # to stderr, not stdout, and keep exit status 1. The `[FAIL]` lines of `check`
 # and `start` are red when stderr is a terminal, also with stdout redirected,
-# and carry no colour codes when stderr is redirected, also with stdout on a
-# terminal.
+# but not with `NO_COLOR` set or `TERM=dumb`, and carry no colour codes when
+# stderr is redirected, also with stdout on a terminal.
 #
 # It used to print them to stdout.
 
@@ -41,6 +41,27 @@ def write_tty_stderr_wrapper(dir)
   wrapper
 end
 
+def assert_terminal_stderr_colours(wrapper, queue)
+  env = { 'TERM' => 'xterm', 'NO_COLOR' => '' }
+
+  status, stdout, = run_ruby_script_until_exit(wrapper, SHORYUKEN_BIN, 'check', '-q', queue, env: env, split: true)
+  assert_equal(1, status.exitstatus, "check must exit 1, got: #{stdout}")
+  assert_includes(stdout, "\e[31m[FAIL] No worker supplied for #{queue}", 'a terminal stderr must be red')
+
+  status, stdout, = run_ruby_script_until_exit(
+    wrapper, SHORYUKEN_BIN, 'start', '-q', queue, '-c', '0', env: env, split: true
+  )
+  assert_equal(1, status.exitstatus, "start must exit 1, got: #{stdout}")
+  assert_includes(stdout, "\e[31m[FAIL] ", 'a terminal stderr must be red')
+
+  [{ 'TERM' => 'xterm', 'NO_COLOR' => '1' }, { 'TERM' => 'dumb', 'NO_COLOR' => '' }].each do |opt_out|
+    status, stdout, = run_ruby_script_until_exit(wrapper, SHORYUKEN_BIN, 'check', '-q', queue, env: opt_out, split: true)
+    assert_equal(1, status.exitstatus, "check must exit 1, got: #{stdout}")
+    assert_includes(stdout, "[FAIL] No worker supplied for #{queue}", "#{opt_out}, got: #{stdout.inspect}")
+    refute(stdout.include?("\e["), "#{opt_out} must turn colour off, got: #{stdout.inspect}")
+  end
+end
+
 with_queue_and_dir do |queue, dir|
   missing = "#{queue}-missing"
 
@@ -67,16 +88,5 @@ with_queue_and_dir do |queue, dir|
   assert_includes(stderr, 'concurrency')
   refute(stderr.include?("\e["), "a redirected stderr must have no colour codes, got: #{stderr.inspect}")
 
-  wrapper = write_tty_stderr_wrapper(dir)
-  env = { 'TERM' => 'xterm', 'NO_COLOR' => '' }
-
-  status, stdout, = run_ruby_script_until_exit(wrapper, SHORYUKEN_BIN, 'check', '-q', queue, env: env, split: true)
-  assert_equal(1, status.exitstatus, "check must exit 1, got: #{stdout}")
-  assert_includes(stdout, "\e[31m[FAIL] No worker supplied for #{queue}", 'a terminal stderr must be red')
-
-  status, stdout, = run_ruby_script_until_exit(
-    wrapper, SHORYUKEN_BIN, 'start', '-q', queue, '-c', '0', env: env, split: true
-  )
-  assert_equal(1, status.exitstatus, "start must exit 1, got: #{stdout}")
-  assert_includes(stdout, "\e[31m[FAIL] ", 'a terminal stderr must be red')
+  assert_terminal_stderr_colours(write_tty_stderr_wrapper(dir), queue)
 end
