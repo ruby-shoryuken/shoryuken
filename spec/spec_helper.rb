@@ -94,6 +94,8 @@ end
 
 RSpec.configure do |config|
   config.before do
+    Shoryuken::Logging.logger = Shoryuken.logger
+
     Shoryuken::Client.class_variable_set :@@queues, {}
 
     Shoryuken::Client.sqs = nil
@@ -106,8 +108,13 @@ RSpec.configure do |config|
     Shoryuken.options[:daemon]      = nil
     Shoryuken.options[:logfile]     = nil
     Shoryuken.options[:queues]      = nil
+    Shoryuken.options[:groups]      = nil
+
+    Shoryuken.options[:polling_strategy] = nil
 
     Shoryuken.options[:exception_handlers] = []
+
+    Shoryuken.worker_executor = Shoryuken::Worker::DefaultExecutor
 
     TestWorker.get_shoryuken_options.clear
     TestWorker.get_shoryuken_options['queue'] = 'default'

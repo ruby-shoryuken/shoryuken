@@ -36,6 +36,7 @@ RSpec.describe Shoryuken::Runner do
 
     it 'writes PID file with --pidfile' do
       pidfile = instance_double('File')
+      allow(File).to receive(:open).and_call_original
       expect(File).to receive(:open).with('/dev/null', 'w').and_yield(pidfile)
       expect(pidfile).to receive(:puts).with(Process.pid)
       cli.run(pidfile: '/dev/null')
@@ -99,16 +100,22 @@ RSpec.describe Shoryuken::Runner do
 
     context 'when TERM arrives during the graceful stop of a TSTP' do
       let(:release) { Queue.new }
+      let(:stop_threads) { [] }
 
       before do
         allow(launcher).to receive(:start) { Process.kill('TSTP', Process.pid) }
         allow(launcher).to receive(:stop) do
+          stop_threads << Thread.current
           Process.kill('TERM', Process.pid)
           release.pop
         end
       end
 
-      after { release.close }
+      # The graceful stop thread signals the runner when it ends: it must end before the next example runs it
+      after do
+        release.close
+        stop_threads.each(&:join)
+      end
 
       it 'stops at once without waiting for the graceful stop' do
         expect { cli.run({}) }.to_not raise_error

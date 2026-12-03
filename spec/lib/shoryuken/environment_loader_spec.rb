@@ -654,6 +654,11 @@ RSpec.describe Shoryuken::EnvironmentLoader do
       Shoryuken.active_job_queue_name_prefixing = true
     end
 
+    after do
+      ActiveJob::Base.queue_name_prefix    = nil
+      ActiveJob::Base.queue_name_delimiter = '_'
+    end
+
     specify do
       Shoryuken.options[:queues] = ['queue1', ['queue2', 2]]
 
