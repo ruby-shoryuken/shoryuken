@@ -1,9 +1,10 @@
 # frozen_string_literal: true
 
-# This spec tests that `shoryuken check` and `shoryuken sqs` print `[FAIL]` lines
-# to stderr, not stdout, and keep exit status 1. The `[FAIL]` lines of `check`
+# This spec tests that `shoryuken check`, `shoryuken sqs` and the daemonize
+# check of `shoryuken start` print `[FAIL]` lines to stderr, not stdout, and keep
+# exit status 1. The `[FAIL]` lines of `check`
 # and `start` are red when stderr is a terminal, also with stdout redirected,
-# but not with `NO_COLOR` set or `TERM=dumb`, and carry no colour codes when
+# but not with `NO_COLOR` set or `TERM=dumb`, and carry no color codes when
 # stderr is redirected, also with stdout on a terminal.
 #
 # It used to print them to stdout.
@@ -41,7 +42,7 @@ def write_tty_stderr_wrapper(dir)
   wrapper
 end
 
-def assert_terminal_stderr_colours(wrapper, queue)
+def assert_terminal_stderr_colors(wrapper, queue)
   env = { 'TERM' => 'xterm', 'NO_COLOR' => '' }
 
   status, stdout, = run_ruby_script_until_exit(wrapper, SHORYUKEN_BIN, 'check', '-q', queue, env: env, split: true)
@@ -58,7 +59,7 @@ def assert_terminal_stderr_colours(wrapper, queue)
     status, stdout, = run_ruby_script_until_exit(wrapper, SHORYUKEN_BIN, 'check', '-q', queue, env: opt_out, split: true)
     assert_equal(1, status.exitstatus, "check must exit 1, got: #{stdout}")
     assert_includes(stdout, "[FAIL] No worker supplied for #{queue}", "#{opt_out}, got: #{stdout.inspect}")
-    refute(stdout.include?("\e["), "#{opt_out} must turn colour off, got: #{stdout.inspect}")
+    refute(stdout.include?("\e["), "#{opt_out} must turn color off, got: #{stdout.inspect}")
   end
 end
 
@@ -71,6 +72,9 @@ with_queue_and_dir do |queue, dir|
   status, stdout, stderr = run_shoryuken_command_until_exit('check', '-q', queue, '-d', split: true)
   assert_fail_on_stderr('check -d', status, stdout, stderr, "You should set a logfile if you're going to daemonize")
 
+  status, stdout, stderr = run_shoryuken_until_exit('-q', queue, '-d', split: true)
+  assert_fail_on_stderr('start -d', status, stdout, stderr, "You should set a logfile if you're going to daemonize")
+
   status, stdout, stderr = run_shoryuken_sqs('purge', missing, split: true)
   assert_fail_on_stderr('sqs purge', status, stdout, stderr, "The specified queue #{missing} does not exist")
 
@@ -81,12 +85,12 @@ with_queue_and_dir do |queue, dir|
 
   status, stdout, stderr = run_ruby_script_until_exit(wrapper, SHORYUKEN_BIN, 'check', '-q', queue, split: true)
   assert_fail_on_stderr('check, stdout a tty', status, stdout, stderr, "No worker supplied for #{queue}")
-  refute(stderr.include?("\e["), "a redirected stderr must have no colour codes, got: #{stderr.inspect}")
+  refute(stderr.include?("\e["), "a redirected stderr must have no color codes, got: #{stderr.inspect}")
 
   status, stdout, stderr = run_ruby_script_until_exit(wrapper, SHORYUKEN_BIN, 'start', '-q', queue, '-c', '0', split: true)
   assert_fail_on_stderr('start, stdout a tty', status, stdout, stderr, '')
   assert_includes(stderr, 'concurrency')
-  refute(stderr.include?("\e["), "a redirected stderr must have no colour codes, got: #{stderr.inspect}")
+  refute(stderr.include?("\e["), "a redirected stderr must have no color codes, got: #{stderr.inspect}")
 
-  assert_terminal_stderr_colours(write_tty_stderr_wrapper(dir), queue)
+  assert_terminal_stderr_colors(write_tty_stderr_wrapper(dir), queue)
 end

@@ -73,8 +73,8 @@ module Shoryuken
       # @param msg [String] the message
       # @return [void]
       def say_failure(msg)
-        colour = $stderr.tty? && ENV['TERM'] != 'dumb' && ENV['NO_COLOR'].to_s.empty?
-        $stderr.puts(colour ? "\e[31m#{msg}\e[0m" : msg)
+        color = $stderr.tty? && ENV['TERM'] != 'dumb' && ENV['NO_COLOR'].to_s.empty?
+        $stderr.puts(color ? "\e[31m#{msg}\e[0m" : msg)
       end
     end
   end

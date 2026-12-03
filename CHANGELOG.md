@@ -1,6 +1,7 @@
 ## [Unreleased]
 
-- Breaking: `shoryuken check` and `shoryuken sqs` print their `[FAIL]` lines to stderr, not stdout
+- Breaking: `shoryuken check`, `shoryuken sqs` and the daemonize check of `shoryuken start` (`-d` without `-L`)
+  print their `[FAIL]` lines to stderr, not stdout
   - The exit status stays 1. A script that reads the failure from stdout must read stderr
   - `[FAIL]` lines of `check`, `sqs` and `start` are red when stderr is a terminal, whether or not stdout is one
 
