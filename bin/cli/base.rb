@@ -55,15 +55,26 @@ module Shoryuken
           column.to_s.ljust(size_with_padding)
         end
 
-        # Outputs a failure message and optionally exits
+        # Prints a failure message to stderr and optionally exits
         #
         # @param msg [String] the failure message
         # @param quit [Boolean] whether to exit the program
         # @return [void]
         def fail_task(msg, quit: true)
-          say "[FAIL] #{msg}", :red
+          say_failure "[FAIL] #{msg}"
           exit(1) if quit
         end
+      end
+
+      private
+
+      # Prints a message to stderr, in red only when stderr is a terminal. Thor's set_color checks stdout instead.
+      #
+      # @param msg [String] the message
+      # @return [void]
+      def say_failure(msg)
+        color = $stderr.tty? && ENV['TERM'] != 'dumb' && ENV['NO_COLOR'].to_s.empty?
+        $stderr.puts(color ? "\e[31m#{msg}\e[0m" : msg)
       end
     end
   end

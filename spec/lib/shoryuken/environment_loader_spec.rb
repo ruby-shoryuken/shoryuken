@@ -67,6 +67,19 @@ RSpec.describe Shoryuken::EnvironmentLoader do
         expect(subject).to have_received(:require_workers)
       end
     end
+
+    context 'when a group added with add_group in a required file names an unknown polling strategy' do
+      before do
+        allow(subject).to receive(:require_workers) do
+          Shoryuken.add_group('ruby_group', 1, polling_strategy: 'NoSuchStrategy')
+        end
+      end
+
+      it 'raises naming the group' do
+        expect { subject.load }
+          .to raise_error(Shoryuken::Errors::InvalidPollingStrategyError, /groups\.ruby_group\.polling_strategy/)
+      end
+    end
   end
 
   describe '#check' do
@@ -113,6 +126,33 @@ RSpec.describe Shoryuken::EnvironmentLoader do
         expect { subject.check }
           .to raise_error(Shoryuken::Errors::InvalidPollingStrategyError, /groups\.custom\.polling_strategy/)
         expect(subject).to have_received(:require_workers)
+      end
+    end
+
+    context 'when a group added with add_group in a required file names an unknown polling strategy' do
+      before do
+        allow(subject).to receive(:require_workers) do
+          Shoryuken.add_group('custom', 1, polling_strategy: 'NoSuchStrategy')
+          Shoryuken.add_queue('queue1', 1, 'custom')
+        end
+      end
+
+      it 'raises naming the group' do
+        expect { subject.check }
+          .to raise_error(Shoryuken::Errors::InvalidPollingStrategyError, /groups\.custom\.polling_strategy/)
+      end
+    end
+
+    context 'when a group added with add_group in a required file names a defined strategy' do
+      before do
+        allow(subject).to receive(:require_workers) do
+          Shoryuken.add_group('custom', 1, polling_strategy: 'Shoryuken::Polling::StrictPriority')
+          Shoryuken.add_queue('queue1', 1, 'custom')
+        end
+      end
+
+      it 'returns no problems' do
+        expect(subject.check).to eq([])
       end
     end
 
