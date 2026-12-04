@@ -3,8 +3,9 @@
 # This spec tests the boot warning of `shoryuken start -R` in a Rails app with
 # ActiveRecord when the total concurrency of all groups is larger than the
 # ActiveRecord connection pool. A new Rails 8.1 app has a pool of 5 and
-# Shoryuken a default concurrency of 25, so jobs that hold a connection fail
-# with ActiveRecord::ConnectionTimeoutError.
+# Shoryuken a default concurrency of 25, so jobs that wait longer than the
+# checkout timeout (5 s by default) for a free connection fail with
+# ActiveRecord::ConnectionTimeoutError.
 #
 # The warning names both numbers and `max_connections`. It reads the pool
 # size from config/database.yml without connecting, so no database file is

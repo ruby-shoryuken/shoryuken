@@ -298,7 +298,8 @@ module Shoryuken
 
     # Warns when the worker threads of all groups outnumber the connections of the ActiveRecord pool, as jobs that use
     # the database then wait for a connection and can fail with ActiveRecord::ConnectionTimeoutError. Reads the pool
-    # size from the database configuration without connecting, and skips the check when it cannot read it
+    # size from the database configuration without connecting. When it cannot read it, it logs why at debug level and
+    # skips the check
     #
     # @return [void]
     def validate_database_pool
@@ -314,8 +315,10 @@ module Shoryuken
           "Set max_connections (pool before Rails 8.1) in config/database.yml to at least #{concurrency}, " \
           'for example through RAILS_MAX_THREADS, or lower the concurrency'
       end
-    rescue StandardError
-      nil
+    rescue StandardError => e
+      Shoryuken.logger.debug do
+        "Skipped the ActiveRecord connection pool check: #{e.class}: #{e.message.lines.first&.chomp}"
+      end
     end
 
     # Validates that all queues have registered workers and that each worker's perform takes the message and body

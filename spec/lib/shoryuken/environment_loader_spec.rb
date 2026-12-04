@@ -642,6 +642,7 @@ RSpec.describe Shoryuken::EnvironmentLoader do
     subject { described_class.new(rails: true) }
 
     let(:connection_pool) { instance_double('ActiveRecord::ConnectionAdapters::ConnectionPool', size: 5) }
+    let(:warnings) { [] }
 
     before do
       Shoryuken.groups.clear
@@ -656,8 +657,6 @@ RSpec.describe Shoryuken::EnvironmentLoader do
       Shoryuken.options[:groups] = [['other', { queues: ['queue2'], concurrency: 4 }]]
       allow(Shoryuken.logger).to receive(:warn) { |&message| warnings << message.call }
     end
-
-    let(:warnings) { [] }
 
     it 'warns when the total concurrency of all groups is larger than the pool' do
       subject.load
@@ -704,10 +703,16 @@ RSpec.describe Shoryuken::EnvironmentLoader do
         allow(ActiveRecord::Base).to receive(:connection_pool).and_raise(RuntimeError, 'Cannot load database configuration')
       end
 
-      it 'does not warn or raise' do
+      it 'logs why at debug level and does not warn or raise' do
+        debug_messages = []
+        allow(Shoryuken.logger).to receive(:debug) { |&message| debug_messages << message.call }
+
         subject.load
 
         expect(warnings.grep(/connection pool/)).to be_empty
+        expect(debug_messages).to include(
+          'Skipped the ActiveRecord connection pool check: RuntimeError: Cannot load database configuration'
+        )
       end
     end
   end
