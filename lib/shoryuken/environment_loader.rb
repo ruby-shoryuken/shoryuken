@@ -317,7 +317,7 @@ module Shoryuken
       end
     rescue StandardError => e
       Shoryuken.logger.debug do
-        "Skipped the ActiveRecord connection pool check: #{e.class}: #{e.message.lines.first&.chomp}"
+        "Skipped the ActiveRecord connection pool check: #{e.class}: #{e.message.lines.map(&:strip).join(' ')}"
       end
     end
 

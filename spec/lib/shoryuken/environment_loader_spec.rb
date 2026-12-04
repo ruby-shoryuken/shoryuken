@@ -700,7 +700,9 @@ RSpec.describe Shoryuken::EnvironmentLoader do
 
     context 'when the pool cannot be read' do
       before do
-        allow(ActiveRecord::Base).to receive(:connection_pool).and_raise(RuntimeError, 'Cannot load database configuration')
+        allow(ActiveRecord::Base).to receive(:connection_pool).and_raise(
+          RuntimeError, "Cannot load database configuration:\nNo such file - [\"config/database.yml\"]"
+        )
       end
 
       it 'logs why at debug level and does not warn or raise' do
@@ -711,7 +713,8 @@ RSpec.describe Shoryuken::EnvironmentLoader do
 
         expect(warnings.grep(/connection pool/)).to be_empty
         expect(debug_messages).to include(
-          'Skipped the ActiveRecord connection pool check: RuntimeError: Cannot load database configuration'
+          'Skipped the ActiveRecord connection pool check: RuntimeError: Cannot load database configuration: ' \
+          'No such file - ["config/database.yml"]'
         )
       end
     end
