@@ -1,5 +1,12 @@
 ## [Unreleased]
 
+- Enhancement: `shoryuken start -R` logs a warning when the total concurrency of all groups is larger than the
+  ActiveRecord connection pool, naming both numbers and `max_connections` (`pool` before Rails 8.1)
+  - A new Rails 8.1 app has a pool of 5 and Shoryuken a default concurrency of 25: jobs that held a connection failed
+    with `ActiveRecord::ConnectionTimeoutError` and nothing said why at boot
+  - The check reads the pool size without connecting and loads `ActiveRecord::Base` for it. It is skipped when the
+    pool cannot be read, for example without `config/database.yml`
+
 - Fix: `shoryuken start` traps INT, TERM, USR1, TSTP and TTIN again after it loads the application (Rails or the `-r`
   files), and logs a warning that names where a replaced handler was defined
   - A gem or initializer that trapped a signal when it was required replaced Shoryuken's handler: TERM then skipped the

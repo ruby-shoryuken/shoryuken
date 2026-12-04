@@ -638,6 +638,80 @@ RSpec.describe Shoryuken::EnvironmentLoader do
     end
   end
 
+  describe 'database pool check' do
+    subject { described_class.new(rails: true) }
+
+    let(:connection_pool) { instance_double('ActiveRecord::ConnectionAdapters::ConnectionPool', size: 5) }
+
+    before do
+      Shoryuken.groups.clear
+      allow(subject).to receive(:prefix_active_job_queue_names)
+      allow(subject).to receive(:require_workers)
+      allow(subject).to receive(:validate_queues)
+      allow(subject).to receive(:validate_workers)
+      stub_const('ActiveRecord::Base', Class.new)
+      allow(ActiveRecord::Base).to receive(:connection_pool).and_return(connection_pool)
+      Shoryuken.options[:concurrency] = 3
+      Shoryuken.options[:queues] = ['queue1']
+      Shoryuken.options[:groups] = [['other', { queues: ['queue2'], concurrency: 4 }]]
+      allow(Shoryuken.logger).to receive(:warn) { |&message| warnings << message.call }
+    end
+
+    let(:warnings) { [] }
+
+    it 'warns when the total concurrency of all groups is larger than the pool' do
+      subject.load
+
+      expect(warnings).to include(
+        'Total concurrency 7 is larger than the ActiveRecord connection pool size 5, so jobs that use the ' \
+          'database can fail with ActiveRecord::ConnectionTimeoutError. Set max_connections (pool before Rails 8.1) ' \
+          'in config/database.yml to at least 7, for example through RAILS_MAX_THREADS, or lower the concurrency'
+      )
+    end
+
+    context 'when the pool is as large as the total concurrency' do
+      let(:connection_pool) { instance_double('ActiveRecord::ConnectionAdapters::ConnectionPool', size: 7) }
+
+      it 'does not warn' do
+        subject.load
+
+        expect(warnings.grep(/connection pool/)).to be_empty
+      end
+    end
+
+    context 'when Rails is not loaded' do
+      subject { described_class.new({}) }
+
+      it 'does not check the pool' do
+        expect(ActiveRecord::Base).not_to receive(:connection_pool)
+
+        subject.load
+      end
+    end
+
+    context 'when ActiveRecord is not loaded' do
+      before { hide_const('ActiveRecord') }
+
+      it 'does not warn' do
+        subject.load
+
+        expect(warnings.grep(/connection pool/)).to be_empty
+      end
+    end
+
+    context 'when the pool cannot be read' do
+      before do
+        allow(ActiveRecord::Base).to receive(:connection_pool).and_raise(RuntimeError, 'Cannot load database configuration')
+      end
+
+      it 'does not warn or raise' do
+        subject.load
+
+        expect(warnings.grep(/connection pool/)).to be_empty
+      end
+    end
+  end
+
   describe '#parse_queues loads default queues' do
     before do
       allow(subject).to receive(:initialize_rails)
