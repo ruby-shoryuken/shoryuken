@@ -54,14 +54,14 @@ module Shoryuken
       end
 
       unless dispatchable?(queue, worker_class)
+        worker_class = @workers[queue]
+
         if class_name
           Shoryuken.logger.warn do
-            "#{class_name} from the shoryuken_class message attribute is not a worker registered for a queue, " \
-              "using #{@workers[queue].inspect} registered for #{queue}"
+            "#{class_name} from the shoryuken_class message attribute is not a worker registered for a queue, " +
+              (worker_class ? "using #{worker_class} registered for #{queue}" : "and no worker is registered for #{queue}")
           end
         end
-
-        worker_class = @workers[queue]
       end
 
       worker_class&.new

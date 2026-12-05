@@ -16,6 +16,9 @@ class RegistryUnregisteredWorker
   def perform(sqs_msg, body); end
 end
 
+class RegistrySubclassWorker < RegistryTestWorker
+end
+
 class RegistryPlainClass
   def initialize
     raise 'RegistryPlainClass was instantiated'
@@ -160,15 +163,37 @@ RSpec.describe Shoryuken::DefaultWorkerRegistry do
           end
         end
 
-        it 'returns nil when no worker is registered for that queue' do
+        it 'returns nil and logs a warning when no worker is registered for that queue' do
+          allow(Shoryuken.logger).to receive(:warn).and_call_original
           message = build_message('other', RegistryUnregisteredWorker)
+
           expect(subject.fetch_worker('other', message)).to be_nil
+          expect(Shoryuken.logger).to have_received(:warn) do |&block|
+            expect(block.call).to eq(
+              'RegistryUnregisteredWorker from the shoryuken_class message attribute is not a worker registered ' \
+              'for a queue, and no worker is registered for other'
+            )
+          end
+        end
+      end
+
+      context 'the worker class is a subclass that inherits the queue of a registered worker' do
+        it 'returns an instance of the worker registered for that queue' do
+          message = build_message('registry-test', RegistrySubclassWorker)
+          expect(subject.fetch_worker('registry-test', message)).to be_instance_of(RegistryTestWorker)
         end
       end
 
       context 'the class is not a worker' do
         it 'returns an instance of the worker registered for that queue without instantiating the class' do
           message = build_message('default', RegistryPlainClass)
+          expect(subject.fetch_worker('default', message)).to be_instance_of(TestWorker)
+        end
+
+        it 'returns an instance of the worker registered for that queue when the class is registered' do
+          subject.register_worker('plain-queue', RegistryPlainClass)
+          message = build_message('default', RegistryPlainClass)
+
           expect(subject.fetch_worker('default', message)).to be_instance_of(TestWorker)
         end
       end
