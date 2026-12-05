@@ -269,14 +269,19 @@ RSpec.describe Shoryuken::Queue do
       end
 
       before do
-        Shoryuken.client_middleware do |chain|
-          chain.add client_middleware
+        allow(Shoryuken).to receive(:server?).and_return(false)
+        Shoryuken.configure_client do |config|
+          config.client_middleware do |chain|
+            chain.add client_middleware
+          end
         end
       end
 
       after do
-        Shoryuken.client_middleware do |chain|
-          chain.remove client_middleware
+        Shoryuken.configure_client do |config|
+          config.client_middleware do |chain|
+            chain.remove client_middleware
+          end
         end
       end
 
@@ -337,14 +342,18 @@ RSpec.describe Shoryuken::Queue do
         end
 
         before do
-          Shoryuken.client_middleware do |chain|
-            chain.add retrying_middleware
+          Shoryuken.configure_client do |config|
+            config.client_middleware do |chain|
+              chain.add retrying_middleware
+            end
           end
         end
 
         after do
-          Shoryuken.client_middleware do |chain|
-            chain.remove retrying_middleware
+          Shoryuken.configure_client do |config|
+            config.client_middleware do |chain|
+              chain.remove retrying_middleware
+            end
           end
         end
 

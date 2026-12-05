@@ -123,9 +123,10 @@ module ActiveJob
 
           queue_jobs.each_with_index do |job, idx|
             entry = batch_entry(queue, job, delays[idx])
-            bytes = entry_size(entry)
+            bytes = Shoryuken::Queue.message_size(entry)
 
-            if batch.size == MAX_BATCH_MESSAGES || (batch.any? && batch_bytes + bytes > MAX_BATCH_BYTES)
+            if batch.size == MAX_BATCH_MESSAGES ||
+               (batch.any? && batch_bytes + bytes > Shoryuken::Queue::MAX_BATCH_BYTES)
               send_batch(queue, batch_jobs, batch)
               batch_jobs = []
               batch = []
@@ -176,23 +177,6 @@ module ActiveJob
         jobs.each_with_index do |job, idx|
           job.successfully_enqueued = successful_ids.include?(idx)
         end
-      end
-
-      # Calculates the size SQS counts for a message: its body and its attribute names, types and values
-      #
-      # @param entry [Hash] the batch entry, with the body in JSON
-      # @return [Integer] the size in bytes
-      def entry_size(entry)
-        size = entry[:message_body].bytesize
-        attributes = entry[:message_attributes]
-        return size + MESSAGE_ATTRIBUTES_SIZE if attributes.size == 1
-
-        attributes.each do |name, value|
-          size += name.to_s.bytesize + value[:data_type].to_s.bytesize
-          size += (value[:string_value] || value[:binary_value]).to_s.bytesize
-        end
-
-        size
       end
 
       # Calculates the delay of a send at a timestamp, as SQS accepts it. Looks up the queue only for a positive delay,
@@ -322,11 +306,7 @@ module ActiveJob
       # Maximum number of messages in one SQS batch
       MAX_BATCH_MESSAGES = 10
 
-      # Maximum total size in bytes of one SQS batch
-      # @see https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/quotas-messages.html
-      MAX_BATCH_BYTES = 1024 * 1024
-
-      private_constant :MAX_BATCH_MESSAGES, :MAX_BATCH_BYTES
+      private_constant :MAX_BATCH_MESSAGES
 
       # Default message attributes identifying the Shoryuken worker class
       MESSAGE_ATTRIBUTES = {
@@ -335,13 +315,6 @@ module ActiveJob
           data_type: 'String'
         }
       }.freeze
-
-      # Size in bytes SQS counts for {MESSAGE_ATTRIBUTES}
-      MESSAGE_ATTRIBUTES_SIZE = MESSAGE_ATTRIBUTES.sum do |name, value|
-        name.bytesize + value[:data_type].bytesize + value[:string_value].bytesize
-      end
-
-      private_constant :MESSAGE_ATTRIBUTES_SIZE
     end
   end
 end

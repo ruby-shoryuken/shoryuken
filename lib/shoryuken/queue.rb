@@ -22,9 +22,10 @@ module Shoryuken
     MAX_DELAY_SECONDS       = 900
 
     # Maximum total size in bytes SQS accepts for the messages of one batch
+    # @see https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/quotas-messages.html
     MAX_BATCH_BYTES         = 1024 * 1024
 
-    private_constant :MAX_DELAY_SECONDS, :MAX_BATCH_BYTES
+    private_constant :MAX_DELAY_SECONDS
 
     class << self
       # Converts a delay to the whole seconds SQS accepts, rounded up so a message never becomes visible early
@@ -37,6 +38,21 @@ module Shoryuken
         raise Errors::InvalidDelayError, 'The maximum allowed delay is 15 minutes' if delay > MAX_DELAY_SECONDS
 
         [delay, 0].max
+      end
+
+      # Calculates the size SQS counts for a message: its body and its attribute names, types and values
+      #
+      # @param entry [Hash] the message or batch entry, with the body as a String
+      # @return [Integer] the size in bytes
+      def message_size(entry)
+        size = entry[:message_body].to_s.bytesize
+
+        (entry[:message_attributes] || {}).each do |name, value|
+          size += name.to_s.bytesize + value[:data_type].to_s.bytesize
+          size += (value[:string_value] || value[:binary_value]).to_s.bytesize
+        end
+
+        size
       end
     end
 
@@ -243,7 +259,7 @@ module Shoryuken
       batch_bytes = 0
 
       entries.each do |entry|
-        bytes = message_size(entry)
+        bytes = self.class.message_size(entry)
 
         if batches.empty? || batch_bytes + bytes > MAX_BATCH_BYTES
           batches << []
@@ -255,21 +271,6 @@ module Shoryuken
       end
 
       batches
-    end
-
-    # Calculates the size SQS counts for a message: its body and its attribute names, types and values
-    #
-    # @param entry [Hash] the batch entry
-    # @return [Integer] the size in bytes
-    def message_size(entry)
-      size = entry[:message_body].to_s.bytesize
-
-      (entry[:message_attributes] || {}).each do |name, value|
-        size += name.to_s.bytesize + value[:data_type].to_s.bytesize
-        size += (value[:string_value] || value[:binary_value]).to_s.bytesize
-      end
-
-      size
     end
 
     # Logs any per-entry failures from a batch send. SQS reports these in response.failed (throttling, oversize/malformed
