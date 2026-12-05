@@ -2,7 +2,7 @@
 
 - Enhancement: `Shoryuken.configure` yields the options in every process, `shoryuken start` included, for client
   middleware that must also run when a job sends a message
-  - `configure_client` still does not run in `shoryuken start`, so client middleware added only there skipped the
+  - `configure_client` still does not run in `shoryuken start`, so client middleware added only there skips the
     messages that jobs send
 
 - Enhancement: `shoryuken start -R` logs a warning when the total concurrency of all groups is larger than the

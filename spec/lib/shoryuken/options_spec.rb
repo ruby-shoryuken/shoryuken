@@ -28,7 +28,7 @@ RSpec.describe Shoryuken::Options do
 
     [true, false].each do |server|
       context "when server? is #{server}" do
-        before { allow(Shoryuken).to receive(:server?).and_return(server) }
+        before { allow(Shoryuken.shoryuken_options).to receive(:server?).and_return(server) }
 
         it 'yields the options, so client middleware added in the block is in the chain' do
           Shoryuken.configure do |config|
