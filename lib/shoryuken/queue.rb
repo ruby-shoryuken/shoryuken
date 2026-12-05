@@ -108,11 +108,22 @@ module Shoryuken
 
     # Sends multiple messages to the queue in batch
     #
+    # The client middleware runs for each entry, around the batch request. An entry whose middleware does not yield is
+    # left out of the batch.
+    #
     # @param options [Hash, Array] batch options or array of message bodies/hashes
     # @option options [Array<Hash>] :entries message entries to send
     # @return [Aws::SQS::Types::SendMessageBatchResult] the batch send result
     def send_messages(options)
-      response = client.send_message_batch(sanitize_messages!(options).merge(queue_url: url))
+      options = sanitize_messages!(options)
+      entries = []
+      response = nil
+
+      invoke_client_middleware(options[:entries], 0, entries) do
+        response = client.send_message_batch(options.merge(queue_url: url, entries: entries)) unless entries.empty?
+      end
+
+      response ||= Aws::SQS::Types::SendMessageBatchResult.new(successful: [], failed: [])
 
       log_failed_sends(response)
 
@@ -159,6 +170,28 @@ module Shoryuken
     end
 
     private
+
+    # Runs the client middleware of each batch entry from index on, nested, so every middleware wraps the batch request
+    #
+    # @param sanitized [Array<Hash>] the sanitized batch entries
+    # @param index [Integer] the index of the entry to run the middleware for
+    # @param entries [Array<Hash>] collects the entries whose middleware yielded, without queue_url
+    # @yield sends the collected entries
+    # @return [void]
+    def invoke_client_middleware(sanitized, index, entries, &send_batch)
+      return yield if index == sanitized.size
+
+      params = sanitized[index].merge(queue_url: url)
+      yielded = false
+
+      Shoryuken.client_middleware.invoke(params) do
+        yielded = true
+        entries << params.except(:queue_url)
+        invoke_client_middleware(sanitized, index + 1, entries, &send_batch)
+      end
+
+      invoke_client_middleware(sanitized, index + 1, entries, &send_batch) unless yielded
+    end
 
     # Logs any per-entry failures from a batch send. SQS reports these in response.failed (throttling, oversize/malformed
     # entries, or a same-batch duplicate message_deduplication_id) rather than raising, so without this they are silently

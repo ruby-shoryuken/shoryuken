@@ -1,5 +1,12 @@
 ## [Unreleased]
 
+- Fix: `Shoryuken::Queue#send_messages` runs the client middleware for each message of the batch, so Active Job
+  `perform_all_later` runs it too
+  - Batch sends skipped the client middleware: a middleware that adds message attributes (such as a tracing context)
+    did not run for them
+  - The middleware gets the batch entry with `queue_url`, and runs around the batch request. A message whose middleware
+    does not yield is left out of the batch; when none yields, no request is sent and the result is empty
+
 - Enhancement: `shoryuken start -R` logs a warning when the total concurrency of all groups is larger than the
   ActiveRecord connection pool, naming both numbers and `max_connections` (`pool` before Rails 8.1)
   - A new Rails 8.1 app has a pool of 5 and Shoryuken a default concurrency of 25: jobs that waited longer than the

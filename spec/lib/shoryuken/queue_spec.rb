@@ -250,6 +250,91 @@ RSpec.describe Shoryuken::Queue do
       )
     end
 
+    context 'when a client middleware' do
+      let(:calls) { [] }
+      let(:client_middleware) do
+        calls = self.calls
+
+        Class.new do
+          define_method(:call) do |options, &block|
+            calls << [:before, options[:message_body], options[:queue_url]]
+            next if options[:message_body] == 'skip'
+
+            options[:message_attributes] = { 'traceparent' => { string_value: options[:id], data_type: 'String' } }
+            block.call
+            calls << [:after, options[:message_body]]
+          end
+        end
+      end
+
+      before do
+        Shoryuken.client_middleware do |chain|
+          chain.add client_middleware
+        end
+      end
+
+      after do
+        Shoryuken.client_middleware do |chain|
+          chain.remove client_middleware
+        end
+      end
+
+      it 'runs it for each entry and sends the changed entries without queue_url' do
+        expect(sqs).to receive(:send_message_batch) do |arg|
+          calls << :send
+
+          expect(arg[:queue_url]).to eq(queue_url)
+          expect(arg[:entries]).to eq(
+            [
+              {
+                id: '0',
+                message_body: 'msg1',
+                message_attributes: { 'traceparent' => { string_value: '0', data_type: 'String' } }
+              },
+              {
+                id: '1',
+                message_body: 'msg2',
+                message_attributes: { 'traceparent' => { string_value: '1', data_type: 'String' } }
+              }
+            ]
+          )
+
+          Aws::SQS::Types::SendMessageBatchResult.new(successful: [], failed: [])
+        end
+
+        subject.send_messages(%w[msg1 msg2])
+
+        expect(calls).to eq(
+          [
+            [:before, 'msg1', queue_url],
+            [:before, 'msg2', queue_url],
+            :send,
+            [:after, 'msg2'],
+            [:after, 'msg1']
+          ]
+        )
+      end
+
+      it 'leaves out an entry whose middleware does not yield' do
+        expect(sqs).to receive(:send_message_batch) do |arg|
+          expect(arg[:entries].map { |entry| entry[:id] }).to eq(%w[0 2])
+
+          Aws::SQS::Types::SendMessageBatchResult.new(successful: [], failed: [])
+        end
+
+        subject.send_messages(%w[msg1 skip msg3])
+      end
+
+      it 'sends no request and returns an empty result when no middleware yields' do
+        expect(sqs).not_to receive(:send_message_batch)
+
+        response = subject.send_messages(%w[skip skip])
+
+        expect(response.successful).to eq([])
+        expect(response.failed).to eq([])
+      end
+    end
+
     context 'when FIFO' do
       before do
         allow(subject).to receive(:fifo?).and_return(true)
