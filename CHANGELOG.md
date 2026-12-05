@@ -572,9 +572,9 @@
 
 - Breaking: Rename the ActiveJob wrapper class from `ActiveJob::QueueAdapters::ShoryukenAdapter::JobWrapper` to
   `Shoryuken::ActiveJob::JobWrapper`
-  - Each ActiveJob message carries this name in its `shoryuken_class` message attribute. 6.x and 7.0 do not
-    process each other's ActiveJob messages: the worker logs `No worker found for <queue>` and does not delete the
-    message
+  - Each ActiveJob message carries this name in its `shoryuken_class` message attribute. A worker of one version
+    cannot use the name in a message enqueued by the other and falls back to the worker registered for the queue.
+    With none registered, it logs `No worker found for <queue>` and does not delete the message
   - Drain the ActiveJob queues before you deploy 7.0 or roll back to 6.x; do not run 6.x and 7.0 workers or
     producers side by side
   - [#902](https://github.com/ruby-shoryuken/shoryuken/pull/902)
