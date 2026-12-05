@@ -250,6 +250,204 @@ RSpec.describe Shoryuken::Queue do
       )
     end
 
+    context 'when a client middleware' do
+      let(:calls) { [] }
+      let(:client_middleware) do
+        calls = self.calls
+
+        Class.new do
+          define_method(:call) do |options, &block|
+            calls << [:before, options[:message_body], options[:queue_url]]
+            next if options[:message_body] == 'skip'
+
+            options[:message_attributes] ||= {}
+            options[:message_attributes]['traceparent'] = { string_value: options[:id], data_type: 'String' }
+            block.call
+            calls << [:after, options[:message_body]]
+          end
+        end
+      end
+
+      before do
+        allow(Shoryuken).to receive(:server?).and_return(false)
+        Shoryuken.configure_client do |config|
+          config.client_middleware do |chain|
+            chain.add client_middleware
+          end
+        end
+      end
+
+      after do
+        Shoryuken.configure_client do |config|
+          config.client_middleware do |chain|
+            chain.remove client_middleware
+          end
+        end
+      end
+
+      it 'runs it for each entry and sends the changed entries without queue_url' do
+        expect(sqs).to receive(:send_message_batch) do |arg|
+          calls << :send
+
+          expect(arg[:queue_url]).to eq(queue_url)
+          expect(arg[:entries]).to eq(
+            [
+              {
+                id: '0',
+                message_body: 'msg1',
+                message_attributes: { 'traceparent' => { string_value: '0', data_type: 'String' } }
+              },
+              {
+                id: '1',
+                message_body: 'msg2',
+                message_attributes: { 'traceparent' => { string_value: '1', data_type: 'String' } }
+              }
+            ]
+          )
+
+          Aws::SQS::Types::SendMessageBatchResult.new(successful: [], failed: [])
+        end
+
+        subject.send_messages(%w[msg1 msg2])
+
+        expect(calls).to eq(
+          [
+            [:before, 'msg1', queue_url],
+            [:after, 'msg1'],
+            [:before, 'msg2', queue_url],
+            [:after, 'msg2'],
+            :send
+          ]
+        )
+      end
+
+      it 'leaves out an entry whose middleware does not yield' do
+        expect(sqs).to receive(:send_message_batch) do |arg|
+          expect(arg[:entries].map { |entry| entry[:id] }).to eq(%w[0 2])
+
+          Aws::SQS::Types::SendMessageBatchResult.new(successful: [], failed: [])
+        end
+
+        subject.send_messages(%w[msg1 skip msg3])
+      end
+
+      context 'and a middleware yields twice' do
+        let(:retrying_middleware) do
+          Class.new do
+            def call(_options)
+              yield
+              yield
+            end
+          end
+        end
+
+        before do
+          Shoryuken.configure_client do |config|
+            config.client_middleware do |chain|
+              chain.add retrying_middleware
+            end
+          end
+        end
+
+        after do
+          Shoryuken.configure_client do |config|
+            config.client_middleware do |chain|
+              chain.remove retrying_middleware
+            end
+          end
+        end
+
+        it 'sends each entry once' do
+          expect(sqs).to receive(:send_message_batch) do |arg|
+            expect(arg[:entries].map { |entry| entry[:id] }).to eq(%w[0 1])
+
+            Aws::SQS::Types::SendMessageBatchResult.new(successful: [], failed: [])
+          end
+
+          subject.send_messages(%w[msg1 msg2])
+        end
+      end
+
+      context 'and the middleware grows the entries over 1 MiB' do
+        let(:bodies) { Array.new(4) { |i| i.to_s * 262_130 } }
+        let(:requests) { [] }
+
+        it 'sends them in more requests and merges the results' do
+          allow(sqs).to receive(:send_message_batch) do |arg|
+            ids = arg[:entries].map { |entry| entry[:id] }
+            requests << ids
+
+            Aws::SQS::Types::SendMessageBatchResult.new(
+              successful: ids[0...-1].map { |id| Aws::SQS::Types::SendMessageBatchResultEntry.new(id: id) },
+              failed: [Aws::SQS::Types::BatchResultErrorEntry.new(id: ids.last, code: 'code', sender_fault: false)]
+            )
+          end
+
+          response = subject.send_messages(bodies)
+
+          expect(requests).to eq([%w[0 1 2], %w[3]])
+          expect(response.successful.map(&:id)).to eq(%w[0 1])
+          expect(response.failed.map(&:id)).to eq(%w[2 3])
+        end
+
+        it 'counts binary attribute values' do
+          entries = Array.new(4) do |i|
+            {
+              id: i.to_s,
+              message_body: i.to_s * 262_000,
+              message_attributes: { 'bin' => { binary_value: 'b' * 120, data_type: 'Binary' } }
+            }
+          end
+
+          allow(sqs).to receive(:send_message_batch) do |arg|
+            requests << arg[:entries].map { |entry| entry[:id] }
+
+            Aws::SQS::Types::SendMessageBatchResult.new(successful: [], failed: [])
+          end
+
+          subject.send_messages(entries: entries)
+
+          expect(requests).to eq([%w[0 1 2], %w[3]])
+        end
+
+        it 'reports the entries of a later request that raises as failed and sends the requests after it' do
+          allow(sqs).to receive(:send_message_batch) do |arg|
+            ids = arg[:entries].map { |entry| entry[:id] }
+            requests << ids
+            raise Aws::SQS::Errors::RequestThrottled.new(nil, 'throttled') if ids == %w[1]
+
+            Aws::SQS::Types::SendMessageBatchResult.new(
+              successful: ids.map { |id| Aws::SQS::Types::SendMessageBatchResultEntry.new(id: id) },
+              failed: []
+            )
+          end
+
+          response = subject.send_messages(Array.new(3) { |i| i.to_s * 600_000 })
+
+          expect(requests).to eq([%w[0], %w[1], %w[2]])
+          expect(response.successful.map(&:id)).to eq(%w[0 2])
+          expect(response.failed.map(&:id)).to eq(%w[1])
+          expect(response.failed.first.code).to eq('Aws::SQS::Errors::RequestThrottled')
+          expect(response.failed.first.message).to eq('throttled')
+        end
+
+        it 'raises when the first request raises' do
+          allow(sqs).to receive(:send_message_batch).and_raise(Aws::SQS::Errors::RequestThrottled.new(nil, 'throttled'))
+
+          expect { subject.send_messages(bodies) }.to raise_error(Aws::SQS::Errors::RequestThrottled)
+        end
+      end
+
+      it 'sends no request and returns an empty result when no middleware yields' do
+        expect(sqs).not_to receive(:send_message_batch)
+
+        response = subject.send_messages(%w[skip skip])
+
+        expect(response.successful).to eq([])
+        expect(response.failed).to eq([])
+      end
+    end
+
     context 'when FIFO' do
       before do
         allow(subject).to receive(:fifo?).and_return(true)
