@@ -570,6 +570,22 @@
   - `Shoryuken::Errors::InvalidArnError` for invalid ARN format
   - Replaces generic Ruby exceptions (ArgumentError, RuntimeError) with specific error types
 
+- Breaking: Rename the ActiveJob wrapper class from `ActiveJob::QueueAdapters::ShoryukenAdapter::JobWrapper` to
+  `Shoryuken::ActiveJob::JobWrapper`
+  - Each ActiveJob message carries this name in its `shoryuken_class` message attribute. 6.x and 7.0 do not
+    process each other's ActiveJob messages: the worker logs `No worker found for <queue>` and does not delete the
+    message
+  - Drain the ActiveJob queues before you deploy 7.0 or roll back to 6.x; do not run 6.x and 7.0 workers or
+    producers side by side
+  - [#902](https://github.com/ruby-shoryuken/shoryuken/pull/902)
+
+- Breaking: Move the ActiveJob adapter files to Rails-compliant paths; a `require` of an old path raises `LoadError`
+  - `shoryuken/extensions/active_job_adapter` is now `active_job/queue_adapters/shoryuken_adapter`
+  - `shoryuken/extensions/active_job_concurrent_send_adapter` is now
+    `active_job/queue_adapters/shoryuken_concurrent_send_adapter`
+  - `shoryuken/extensions/active_job_extensions` is now `active_job/extensions`
+  - [#902](https://github.com/ruby-shoryuken/shoryuken/pull/902)
+
 - Removed: `Shoryuken::Shutdown` class
   - This class was unused since the Celluloid removal in 2016
   - Originally used to raise on worker threads during hard shutdown
