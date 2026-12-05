@@ -198,7 +198,8 @@ RSpec.describe Shoryuken::Processor do
       end
 
       it 'performs without delete' do
-        Shoryuken.worker_registry.clear # unregister TestWorker
+        Shoryuken.worker_registry.clear
+        Shoryuken.register_worker('another-queue', TestWorker)
 
         expect_any_instance_of(TestWorker).to receive(:perform).with(sqs_msg, sqs_msg.body)
 
