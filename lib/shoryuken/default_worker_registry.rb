@@ -4,11 +4,17 @@ module Shoryuken
   # Default implementation of the worker registry.
   # Stores and retrieves worker classes mapped to queue names.
   class DefaultWorkerRegistry < WorkerRegistry
+    # Worker list of a queue without registered workers
+    NO_WORKERS = [].freeze
+
+    private_constant :NO_WORKERS
+
     # Initializes a new DefaultWorkerRegistry with empty workers hashes
     def initialize
       super
       @workers = Shoryuken::Helpers::AtomicHash.new
       @all_workers = Shoryuken::Helpers::AtomicHash.new
+      @registered = Shoryuken::Helpers::AtomicHash.new
     end
 
     # Checks if a queue is configured for batch message receiving
@@ -25,6 +31,7 @@ module Shoryuken
     def clear
       @workers.clear
       @all_workers.clear
+      @registered.clear
     end
 
     # Fetches a worker instance for processing a message. The class named in the `shoryuken_class` message attribute
@@ -87,6 +94,7 @@ module Shoryuken
       end
 
       @all_workers[queue] = @all_workers.fetch(queue, []).reject { |registered| same_worker?(registered, clazz) } + [clazz]
+      @registered[clazz.name || clazz] = true
       @workers[queue] = clazz
     end
 
@@ -108,19 +116,14 @@ module Shoryuken
     #   queue without workers
     def dispatchable?(queue, worker_class)
       return false unless worker_class.is_a?(Class) && worker_class.include?(Shoryuken::Worker)
-      return true if registered?(queue, worker_class)
-      return workers(queue).empty? if worker_class.name == 'Shoryuken::ActiveJob::JobWrapper'
 
-      @all_workers.keys.any? { |registered_queue| registered?(registered_queue, worker_class) }
-    end
+      if worker_class.name == 'Shoryuken::ActiveJob::JobWrapper'
+        queue_workers = @all_workers[queue] || NO_WORKERS
 
-    # Checks if a worker class is registered for a queue
-    #
-    # @param queue [String] the queue name
-    # @param worker_class [Class] the worker class
-    # @return [Boolean] true if the class, or a class with its name, is registered for the queue
-    def registered?(queue, worker_class)
-      workers(queue).any? { |registered| same_worker?(registered, worker_class) }
+        return queue_workers.empty? || queue_workers.any? { |registered| same_worker?(registered, worker_class) }
+      end
+
+      @registered[worker_class.name || worker_class] || false
     end
 
     # Checks if two worker classes are the same worker, also when a code reload redefined it as a new class

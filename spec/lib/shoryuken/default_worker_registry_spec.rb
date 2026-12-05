@@ -53,6 +53,20 @@ RSpec.describe Shoryuken::DefaultWorkerRegistry do
 
       expect(registry.workers(queue)).to eq([])
     end
+
+    it 'stops dispatching to the removed workers from the message attributes' do
+      registry = described_class.new
+      message = double(
+        Shoryuken::Message,
+        message_attributes: { 'shoryuken_class' => { string_value: 'RegistryTestWorker', data_type: 'String' } }
+      )
+
+      registry.register_worker('registry-test', RegistryTestWorker)
+      registry.clear
+      registry.register_worker('default', TestWorker)
+
+      expect(registry.fetch_worker('default', message)).to be_instance_of(TestWorker)
+    end
   end
 
   describe 'a queue with several workers' do
