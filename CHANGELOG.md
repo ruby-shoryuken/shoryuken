@@ -1,5 +1,10 @@
 ## [Unreleased]
 
+- Enhancement: `Shoryuken.configure` yields the options in every process, `shoryuken start` included, for client
+  middleware that must also run when a job sends a message
+  - `configure_client` still does not run in `shoryuken start`, so client middleware added only there skipped the
+    messages that jobs send
+
 - Enhancement: `shoryuken start -R` logs a warning when the total concurrency of all groups is larger than the
   ActiveRecord connection pool, naming both numbers and `max_connections` (`pool` before Rails 8.1)
   - A new Rails 8.1 app has a pool of 5 and Shoryuken a default concurrency of 25: jobs that waited longer than the
