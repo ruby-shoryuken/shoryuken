@@ -21,6 +21,30 @@ RSpec.describe Shoryuken::Options do
     end
   end
 
+  describe '.configure' do
+    let(:middleware) { Class.new }
+
+    after do
+      Shoryuken.configure { |config| config.client_middleware { |chain| chain.remove(middleware) } }
+    end
+
+    [true, false].each do |server|
+      context "when server? is #{server}" do
+        before { allow(Shoryuken.shoryuken_options).to receive(:server?).and_return(server) }
+
+        it 'yields the options, so client middleware added in the block is in the chain' do
+          Shoryuken.configure do |config|
+            expect(config).to eq(Shoryuken.shoryuken_options)
+
+            config.client_middleware { |chain| chain.add(middleware) }
+          end
+
+          expect(Shoryuken.client_middleware.exists?(middleware)).to be(true)
+        end
+      end
+    end
+  end
+
   describe '#on' do
     let(:options) { described_class.new }
 
