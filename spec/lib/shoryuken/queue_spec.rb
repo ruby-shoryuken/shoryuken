@@ -260,7 +260,8 @@ RSpec.describe Shoryuken::Queue do
             calls << [:before, options[:message_body], options[:queue_url]]
             next if options[:message_body] == 'skip'
 
-            options[:message_attributes] = { 'traceparent' => { string_value: options[:id], data_type: 'String' } }
+            options[:message_attributes] ||= {}
+            options[:message_attributes]['traceparent'] = { string_value: options[:id], data_type: 'String' }
             block.call
             calls << [:after, options[:message_body]]
           end
@@ -358,23 +359,72 @@ RSpec.describe Shoryuken::Queue do
         end
       end
 
-      it 'sends the entries in more requests when the middleware grows them over 1 MiB' do
-        bodies = Array.new(4) { |i| i.to_s * 262_130 }
-        requests = []
+      context 'and the middleware grows the entries over 1 MiB' do
+        let(:bodies) { Array.new(4) { |i| i.to_s * 262_130 } }
+        let(:requests) { [] }
 
-        allow(sqs).to receive(:send_message_batch) do |arg|
-          requests << arg[:entries].map { |entry| entry[:id] }
+        it 'sends them in more requests and merges the results' do
+          allow(sqs).to receive(:send_message_batch) do |arg|
+            ids = arg[:entries].map { |entry| entry[:id] }
+            requests << ids
 
-          Aws::SQS::Types::SendMessageBatchResult.new(
-            successful: arg[:entries].map { |entry| Aws::SQS::Types::SendMessageBatchResultEntry.new(id: entry[:id]) },
-            failed: []
-          )
+            Aws::SQS::Types::SendMessageBatchResult.new(
+              successful: ids[0...-1].map { |id| Aws::SQS::Types::SendMessageBatchResultEntry.new(id: id) },
+              failed: [Aws::SQS::Types::BatchResultErrorEntry.new(id: ids.last, code: 'code', sender_fault: false)]
+            )
+          end
+
+          response = subject.send_messages(bodies)
+
+          expect(requests).to eq([%w[0 1 2], %w[3]])
+          expect(response.successful.map(&:id)).to eq(%w[0 1])
+          expect(response.failed.map(&:id)).to eq(%w[2 3])
         end
 
-        response = subject.send_messages(bodies)
+        it 'counts binary attribute values' do
+          entries = Array.new(4) do |i|
+            {
+              id: i.to_s,
+              message_body: i.to_s * 262_000,
+              message_attributes: { 'bin' => { binary_value: 'b' * 120, data_type: 'Binary' } }
+            }
+          end
 
-        expect(requests).to eq([%w[0 1 2], %w[3]])
-        expect(response.successful.map(&:id)).to eq(%w[0 1 2 3])
+          allow(sqs).to receive(:send_message_batch) do |arg|
+            requests << arg[:entries].map { |entry| entry[:id] }
+
+            Aws::SQS::Types::SendMessageBatchResult.new(successful: [], failed: [])
+          end
+
+          subject.send_messages(entries: entries)
+
+          expect(requests).to eq([%w[0 1 2], %w[3]])
+        end
+
+        it 'reports the entries of a later request that raises as failed and keeps the sent results' do
+          allow(sqs).to receive(:send_message_batch) do |arg|
+            ids = arg[:entries].map { |entry| entry[:id] }
+            raise Aws::SQS::Errors::RequestThrottled.new(nil, 'throttled') if ids == %w[3]
+
+            Aws::SQS::Types::SendMessageBatchResult.new(
+              successful: ids.map { |id| Aws::SQS::Types::SendMessageBatchResultEntry.new(id: id) },
+              failed: []
+            )
+          end
+
+          response = subject.send_messages(bodies)
+
+          expect(response.successful.map(&:id)).to eq(%w[0 1 2])
+          expect(response.failed.map(&:id)).to eq(%w[3])
+          expect(response.failed.first.code).to eq('Aws::SQS::Errors::RequestThrottled')
+          expect(response.failed.first.message).to eq('throttled')
+        end
+
+        it 'raises when the first request raises' do
+          allow(sqs).to receive(:send_message_batch).and_raise(Aws::SQS::Errors::RequestThrottled.new(nil, 'throttled'))
+
+          expect { subject.send_messages(bodies) }.to raise_error(Aws::SQS::Errors::RequestThrottled)
+        end
       end
 
       it 'sends no request and returns an empty result when no middleware yields' do

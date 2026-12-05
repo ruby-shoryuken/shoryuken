@@ -173,7 +173,8 @@ module Shoryuken
     private
 
     # Runs the client middleware for each entry, then sends the entries whose middleware yielded. Entries the middleware
-    # grew over the SQS batch size limit are sent in more requests.
+    # grew over the SQS batch size limit are sent in more requests; when a later request raises, its entries are reported
+    # as failed.
     #
     # @param options [Hash] the sanitized batch options
     # @option options [Array<Hash>] :entries the sanitized message entries
@@ -181,8 +182,15 @@ module Shoryuken
     def send_messages_with_client_middleware(options)
       entries = options[:entries].filter_map { |entry| invoke_client_middleware(entry) }
 
-      responses = batches_within_size(entries).map do |batch|
-        client.send_message_batch(options.merge(queue_url: url, entries: batch))
+      responses = []
+
+      batches_within_size(entries).each do |batch|
+        responses << client.send_message_batch(options.merge(queue_url: url, entries: batch))
+      rescue StandardError => e
+        # Earlier requests were sent: report this one as failed instead of losing their results
+        raise if responses.empty?
+
+        responses << failed_send_result(batch, e)
       end
 
       return responses.first if responses.size == 1
@@ -191,6 +199,24 @@ module Shoryuken
         successful: responses.flat_map(&:successful),
         failed: responses.flat_map(&:failed)
       )
+    end
+
+    # Builds a batch result that reports every entry of a request as failed with the error the request raised
+    #
+    # @param batch [Array<Hash>] the entries of the request
+    # @param error [StandardError] the error the request raised
+    # @return [Aws::SQS::Types::SendMessageBatchResult] the result with all entries failed
+    def failed_send_result(batch, error)
+      failed = batch.map do |entry|
+        Aws::SQS::Types::BatchResultErrorEntry.new(
+          id: entry[:id],
+          code: error.class.name,
+          message: error.message,
+          sender_fault: false
+        )
+      end
+
+      Aws::SQS::Types::SendMessageBatchResult.new(successful: [], failed: failed)
     end
 
     # Runs the client middleware for one batch entry, on its own, with the entry and queue_url

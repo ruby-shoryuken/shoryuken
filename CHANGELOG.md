@@ -6,7 +6,8 @@
     did not run for them
   - The middleware gets the batch entry with `queue_url` and runs for each message on its own, before the batch
     request. A message whose middleware does not yield is left out of the batch; when none yields, no request is sent
-    and the result is empty. Messages the middleware grows over the 1 MiB batch limit are sent in more requests
+    and the result is empty. Messages the middleware grows over the 1 MiB batch limit are sent in more requests; when
+    a later one of them raises, its messages are reported in `failed` and the sent ones are kept
 
 - Enhancement: `shoryuken start -R` logs a warning when the total concurrency of all groups is larger than the
   ActiveRecord connection pool, naming both numbers and `max_connections` (`pool` before Rails 8.1)
