@@ -27,21 +27,34 @@ module Shoryuken
       @all_workers.clear
     end
 
-    # Fetches a worker instance for processing a message
+    # Fetches a worker instance for processing a message. The class named in the `shoryuken_class` message attribute
+    # is used only when it is a worker registered for a queue; `Shoryuken::ActiveJob::JobWrapper` only when it is
+    # registered for this queue or no worker is. Otherwise the worker registered for the queue is used.
     #
     # @param queue [String] the queue name
     # @param message [Shoryuken::Message, Array<Shoryuken::Message>] the message or batch
     # @return [Object, nil] a new worker instance or nil if not found
     def fetch_worker(queue, message)
-      worker_class = !message.is_a?(Array) &&
-                     message.message_attributes &&
-                     message.message_attributes['shoryuken_class'] &&
-                     message.message_attributes['shoryuken_class'][:string_value]
+      class_name = !message.is_a?(Array) &&
+                   message.message_attributes &&
+                   message.message_attributes['shoryuken_class'] &&
+                   message.message_attributes['shoryuken_class'][:string_value]
 
       worker_class = begin
-        Shoryuken::Helpers::StringUtils.constantize(worker_class)
+        Shoryuken::Helpers::StringUtils.constantize(class_name)
       rescue
-        @workers[queue]
+        nil
+      end
+
+      unless dispatchable?(queue, worker_class)
+        if class_name
+          Shoryuken.logger.warn do
+            "#{class_name} from the shoryuken_class message attribute is not a worker registered for a queue, " \
+              "using #{@workers[queue].inspect} registered for #{queue}"
+          end
+        end
+
+        worker_class = @workers[queue]
       end
 
       worker_class&.new
@@ -86,6 +99,29 @@ module Shoryuken
     end
 
     private
+
+    # Checks if a message on a queue may run a worker class
+    #
+    # @param queue [String] the queue name
+    # @param worker_class [Object] the constant named in the message attributes
+    # @return [Boolean] true if the class is a worker registered for a queue, JobWrapper only for this queue or a
+    #   queue without workers
+    def dispatchable?(queue, worker_class)
+      return false unless worker_class.is_a?(Class) && worker_class.include?(Shoryuken::Worker)
+      return true if registered?(queue, worker_class)
+      return workers(queue).empty? if worker_class.name == 'Shoryuken::ActiveJob::JobWrapper'
+
+      @all_workers.keys.any? { |registered_queue| registered?(registered_queue, worker_class) }
+    end
+
+    # Checks if a worker class is registered for a queue
+    #
+    # @param queue [String] the queue name
+    # @param worker_class [Class] the worker class
+    # @return [Boolean] true if the class, or a class with its name, is registered for the queue
+    def registered?(queue, worker_class)
+      workers(queue).any? { |registered| same_worker?(registered, worker_class) }
+    end
 
     # Checks if two worker classes are the same worker, also when a code reload redefined it as a new class
     #
