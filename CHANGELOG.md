@@ -1,5 +1,11 @@
 ## [Unreleased]
 
+- Fix: `Shoryuken::ActiveJob::CurrentAttributes` applies only the declared attributes of a persisted class when a job
+  runs, and skips every other key of its message entry
+  - It used to call any public class-level writer the class responds to
+  - When resetting a class after a job raises (for example in a `before_reset` callback), its attributes are cleared,
+    so the next job on the same thread does not run with them. The warning names the class as before
+
 - Enhancement: `shoryuken start -R` logs a warning when the total concurrency of all groups is larger than the
   ActiveRecord connection pool, naming both numbers and `max_connections` (`pool` before Rails 8.1)
   - A new Rails 8.1 app has a pool of 5 and Shoryuken a default concurrency of 25: jobs that waited longer than the
