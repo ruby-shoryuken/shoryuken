@@ -1,8 +1,8 @@
 # frozen_string_literal: true
 
 # This spec tests a CurrentAttributes class whose reset raises after a job.
-# The values of that job are cleared anyway, so the next job on the same
-# thread does not run with them.
+# The attributes are set to their defaults anyway, so the next job on the
+# same thread does not run with the values of that job.
 
 setup_sqs
 setup_active_job
@@ -15,6 +15,8 @@ create_fifo_queue(queue_name)
 
 class ResetFailureCurrent < ActiveSupport::CurrentAttributes
   attribute :user_id
+  attribute :locale, default: 'en'
+  attribute :tags, default: -> { [] }
 
   before_reset { raise 'reset failed' if user_id == 'alice' }
 end
@@ -23,7 +25,9 @@ Shoryuken::ActiveJob::CurrentAttributes.persist(ResetFailureCurrent)
 
 class ResetFailureJob < ActiveJob::Base
   def perform(label)
-    DT[:executions] << [label, ResetFailureCurrent.user_id]
+    DT[:executions] << [label, ResetFailureCurrent.user_id, ResetFailureCurrent.locale, ResetFailureCurrent.tags.dup]
+    ResetFailureCurrent.locale = 'pl'
+    ResetFailureCurrent.tags << label
   end
 end
 
@@ -35,12 +39,11 @@ Shoryuken.add_queue(queue_name, 1, 'default')
 Shoryuken.register_worker(queue_name, Shoryuken::ActiveJob::JobWrapper)
 
 ResetFailureCurrent.set(user_id: 'alice') { ResetFailureJob.perform_later('first') }
-# set restores user_id as nil, which would still be sent: reset so the second message has no key
-ResetFailureCurrent.reset
-ResetFailureJob.perform_later('second')
+# Sent without a cattr key: perform_later would carry the defaults, and restoring them would hide the reset
+Shoryuken::Client.queues(queue_name).send_message(message_body: ResetFailureJob.new('second').serialize)
 
 poll_queues_until(timeout: 30) { DT[:executions].size >= 2 }
 
-assert_equal([%w[first alice], ['second', nil]], DT[:executions])
+assert_equal([['first', 'alice', 'en', []], ['second', nil, 'en', []]], DT[:executions])
 
 delete_test_queue(queue_name)

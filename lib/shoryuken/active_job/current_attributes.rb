@@ -187,16 +187,18 @@ module Shoryuken
           # the message was queued). CurrentAttributes are thread-local and the
           # pool reuses threads, so that value would surface in the next job.
           #
-          # A reset that raises (e.g. in a before_reset callback) may keep this job's values, so they are then cleared
-          # directly: raising here would fail this job and still leave them to the next one.
+          # A reset that raises (e.g. in a before_reset callback) may keep this job's values, so they are then set to the
+          # defaults of a new instance directly: raising here would fail this job and still leave them to the next one.
           CurrentAttributes.cattrs&.each_value do |klass_name|
             klass = klass_name.constantize
 
             begin
               klass.reset
             rescue => e
-              klass.instance.attributes = {}
-              Shoryuken.logger.warn("Failed to reset CurrentAttributes #{klass_name}, cleared its attributes: #{e.message}")
+              klass.instance.attributes = klass.new.attributes
+              Shoryuken.logger.warn(
+                "Failed to reset CurrentAttributes #{klass_name}, set its attributes to the defaults: #{e.message}"
+              )
             end
           rescue => e
             Shoryuken.logger.warn("Failed to reset CurrentAttributes #{klass_name}: #{e.message}")
