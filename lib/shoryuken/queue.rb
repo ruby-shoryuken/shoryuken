@@ -21,7 +21,10 @@ module Shoryuken
     # Maximum delay in seconds SQS accepts for a message
     MAX_DELAY_SECONDS       = 900
 
-    private_constant :MAX_DELAY_SECONDS
+    # Maximum total size in bytes SQS accepts for the messages of one batch
+    MAX_BATCH_BYTES         = 1024 * 1024
+
+    private_constant :MAX_DELAY_SECONDS, :MAX_BATCH_BYTES
 
     class << self
       # Converts a delay to the whole seconds SQS accepts, rounded up so a message never becomes visible early
@@ -108,8 +111,8 @@ module Shoryuken
 
     # Sends multiple messages to the queue in batch
     #
-    # The client middleware runs for each entry, around the batch request. An entry whose middleware does not yield is
-    # left out of the batch.
+    # The client middleware runs for each entry on its own, before the batch request. An entry whose middleware does not
+    # yield is left out of the batch.
     #
     # @param options [Hash, Array] batch options or array of message bodies/hashes
     # @option options [Array<Hash>] :entries message entries to send
@@ -169,42 +172,78 @@ module Shoryuken
 
     private
 
-    # Sends a batch with the client middleware run for each of its entries
+    # Runs the client middleware for each entry, then sends the entries whose middleware yielded. Entries the middleware
+    # grew over the SQS batch size limit are sent in more requests.
     #
     # @param options [Hash] the sanitized batch options
     # @option options [Array<Hash>] :entries the sanitized message entries
     # @return [Aws::SQS::Types::SendMessageBatchResult] the batch send result, empty when no middleware yielded
     def send_messages_with_client_middleware(options)
-      entries = []
-      response = nil
+      entries = options[:entries].filter_map { |entry| invoke_client_middleware(entry) }
 
-      invoke_client_middleware(options[:entries], 0, entries) do
-        response = client.send_message_batch(options.merge(queue_url: url, entries: entries)) unless entries.empty?
+      responses = batches_within_size(entries).map do |batch|
+        client.send_message_batch(options.merge(queue_url: url, entries: batch))
       end
 
-      response || Aws::SQS::Types::SendMessageBatchResult.new(successful: [], failed: [])
+      return responses.first if responses.size == 1
+
+      Aws::SQS::Types::SendMessageBatchResult.new(
+        successful: responses.flat_map(&:successful),
+        failed: responses.flat_map(&:failed)
+      )
     end
 
-    # Runs the client middleware of each batch entry from index on, nested, so every middleware wraps the batch request
+    # Runs the client middleware for one batch entry, on its own, with the entry and queue_url
     #
-    # @param sanitized [Array<Hash>] the sanitized batch entries
-    # @param index [Integer] the index of the entry to run the middleware for
-    # @param entries [Array<Hash>] collects the entries whose middleware yielded, without queue_url
-    # @yield sends the collected entries
-    # @return [void]
-    def invoke_client_middleware(sanitized, index, entries, &send_batch)
-      return yield if index == sanitized.size
-
-      params = sanitized[index].merge(queue_url: url)
-      yielded = false
+    # @param entry [Hash] the sanitized batch entry
+    # @return [Hash, nil] the entry as the middleware left it, without queue_url, or nil when the middleware did not yield
+    def invoke_client_middleware(entry)
+      params = entry.merge(queue_url: url)
+      sent = nil
 
       Shoryuken.client_middleware.invoke(params) do
-        yielded = true
-        entries << params.except(:queue_url)
-        invoke_client_middleware(sanitized, index + 1, entries, &send_batch)
+        sent = params.except(:queue_url)
       end
 
-      invoke_client_middleware(sanitized, index + 1, entries, &send_batch) unless yielded
+      sent
+    end
+
+    # Splits batch entries into consecutive batches of at most MAX_BATCH_BYTES each
+    #
+    # @param entries [Array<Hash>] the batch entries
+    # @return [Array<Array<Hash>>] the batches, none when there are no entries
+    def batches_within_size(entries)
+      batches = []
+      batch_bytes = 0
+
+      entries.each do |entry|
+        bytes = message_size(entry)
+
+        if batches.empty? || batch_bytes + bytes > MAX_BATCH_BYTES
+          batches << []
+          batch_bytes = 0
+        end
+
+        batches.last << entry
+        batch_bytes += bytes
+      end
+
+      batches
+    end
+
+    # Calculates the size SQS counts for a message: its body and its attribute names, types and values
+    #
+    # @param entry [Hash] the batch entry
+    # @return [Integer] the size in bytes
+    def message_size(entry)
+      size = entry[:message_body].to_s.bytesize
+
+      (entry[:message_attributes] || {}).each do |name, value|
+        size += name.to_s.bytesize + value[:data_type].to_s.bytesize
+        size += (value[:string_value] || value[:binary_value]).to_s.bytesize
+      end
+
+      size
     end
 
     # Logs any per-entry failures from a batch send. SQS reports these in response.failed (throttling, oversize/malformed

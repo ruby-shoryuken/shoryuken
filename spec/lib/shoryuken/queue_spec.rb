@@ -307,10 +307,10 @@ RSpec.describe Shoryuken::Queue do
         expect(calls).to eq(
           [
             [:before, 'msg1', queue_url],
+            [:after, 'msg1'],
             [:before, 'msg2', queue_url],
-            :send,
             [:after, 'msg2'],
-            [:after, 'msg1']
+            :send
           ]
         )
       end
@@ -323,6 +323,58 @@ RSpec.describe Shoryuken::Queue do
         end
 
         subject.send_messages(%w[msg1 skip msg3])
+      end
+
+      context 'and a middleware yields twice' do
+        let(:retrying_middleware) do
+          Class.new do
+            def call(_options)
+              yield
+              yield
+            end
+          end
+        end
+
+        before do
+          Shoryuken.client_middleware do |chain|
+            chain.add retrying_middleware
+          end
+        end
+
+        after do
+          Shoryuken.client_middleware do |chain|
+            chain.remove retrying_middleware
+          end
+        end
+
+        it 'sends each entry once' do
+          expect(sqs).to receive(:send_message_batch) do |arg|
+            expect(arg[:entries].map { |entry| entry[:id] }).to eq(%w[0 1])
+
+            Aws::SQS::Types::SendMessageBatchResult.new(successful: [], failed: [])
+          end
+
+          subject.send_messages(%w[msg1 msg2])
+        end
+      end
+
+      it 'sends the entries in more requests when the middleware grows them over 1 MiB' do
+        bodies = Array.new(4) { |i| i.to_s * 262_130 }
+        requests = []
+
+        allow(sqs).to receive(:send_message_batch) do |arg|
+          requests << arg[:entries].map { |entry| entry[:id] }
+
+          Aws::SQS::Types::SendMessageBatchResult.new(
+            successful: arg[:entries].map { |entry| Aws::SQS::Types::SendMessageBatchResultEntry.new(id: entry[:id]) },
+            failed: []
+          )
+        end
+
+        response = subject.send_messages(bodies)
+
+        expect(requests).to eq([%w[0 1 2], %w[3]])
+        expect(response.successful.map(&:id)).to eq(%w[0 1 2 3])
       end
 
       it 'sends no request and returns an empty result when no middleware yields' do
