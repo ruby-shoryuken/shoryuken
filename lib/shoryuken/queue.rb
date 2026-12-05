@@ -116,14 +116,12 @@ module Shoryuken
     # @return [Aws::SQS::Types::SendMessageBatchResult] the batch send result
     def send_messages(options)
       options = sanitize_messages!(options)
-      entries = []
-      response = nil
 
-      invoke_client_middleware(options[:entries], 0, entries) do
-        response = client.send_message_batch(options.merge(queue_url: url, entries: entries)) unless entries.empty?
-      end
-
-      response ||= Aws::SQS::Types::SendMessageBatchResult.new(successful: [], failed: [])
+      response = if Shoryuken.client_middleware.entries.empty?
+                   client.send_message_batch(options.merge(queue_url: url))
+                 else
+                   send_messages_with_client_middleware(options)
+                 end
 
       log_failed_sends(response)
 
@@ -170,6 +168,22 @@ module Shoryuken
     end
 
     private
+
+    # Sends a batch with the client middleware run for each of its entries
+    #
+    # @param options [Hash] the sanitized batch options
+    # @option options [Array<Hash>] :entries the sanitized message entries
+    # @return [Aws::SQS::Types::SendMessageBatchResult] the batch send result, empty when no middleware yielded
+    def send_messages_with_client_middleware(options)
+      entries = []
+      response = nil
+
+      invoke_client_middleware(options[:entries], 0, entries) do
+        response = client.send_message_batch(options.merge(queue_url: url, entries: entries)) unless entries.empty?
+      end
+
+      response || Aws::SQS::Types::SendMessageBatchResult.new(successful: [], failed: [])
+    end
 
     # Runs the client middleware of each batch entry from index on, nested, so every middleware wraps the batch request
     #
