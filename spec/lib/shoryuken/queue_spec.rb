@@ -401,10 +401,11 @@ RSpec.describe Shoryuken::Queue do
           expect(requests).to eq([%w[0 1 2], %w[3]])
         end
 
-        it 'reports the entries of a later request that raises as failed and keeps the sent results' do
+        it 'reports the entries of a later request that raises as failed and sends the requests after it' do
           allow(sqs).to receive(:send_message_batch) do |arg|
             ids = arg[:entries].map { |entry| entry[:id] }
-            raise Aws::SQS::Errors::RequestThrottled.new(nil, 'throttled') if ids == %w[3]
+            requests << ids
+            raise Aws::SQS::Errors::RequestThrottled.new(nil, 'throttled') if ids == %w[1]
 
             Aws::SQS::Types::SendMessageBatchResult.new(
               successful: ids.map { |id| Aws::SQS::Types::SendMessageBatchResultEntry.new(id: id) },
@@ -412,10 +413,11 @@ RSpec.describe Shoryuken::Queue do
             )
           end
 
-          response = subject.send_messages(bodies)
+          response = subject.send_messages(Array.new(3) { |i| i.to_s * 600_000 })
 
-          expect(response.successful.map(&:id)).to eq(%w[0 1 2])
-          expect(response.failed.map(&:id)).to eq(%w[3])
+          expect(requests).to eq([%w[0], %w[1], %w[2]])
+          expect(response.successful.map(&:id)).to eq(%w[0 2])
+          expect(response.failed.map(&:id)).to eq(%w[1])
           expect(response.failed.first.code).to eq('Aws::SQS::Errors::RequestThrottled')
           expect(response.failed.first.message).to eq('throttled')
         end
