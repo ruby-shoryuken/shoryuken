@@ -290,7 +290,8 @@ module Shoryuken
     end
 
     # Yields self unless running as a server for client-specific configuration. Client middleware added here does not
-    # run when a job sends a message from the server: add it in {#configure} for every process
+    # run when a job sends a message from the server: add it in {#configure} or with a top-level {#client_middleware}
+    # block for every process
     #
     # @yield [Shoryuken::Options] the options instance
     # @return [void]

@@ -1,9 +1,10 @@
 ## [Unreleased]
 
-- Enhancement: `Shoryuken.configure` yields the options in every process, `shoryuken start` included, for client
-  middleware that must also run when a job sends a message
-  - `configure_client` still does not run in `shoryuken start`, so client middleware added only there skips the
-    messages that jobs send
+- Enhancement: `Shoryuken.configure` yields the options in every process, `shoryuken start` included: the block form
+  next to `configure_server` and `configure_client` for settings that both the server and the processes that send
+  messages need, such as client middleware that runs when a job sends a message
+  - `configure_client` still does not run in `shoryuken start`: client middleware added only there skips the messages
+    that jobs send. Add it in `Shoryuken.configure` or with a top-level `Shoryuken.client_middleware` block
 
 - Enhancement: `shoryuken start -R` logs a warning when the total concurrency of all groups is larger than the
   ActiveRecord connection pool, naming both numbers and `max_connections` (`pool` before Rails 8.1)

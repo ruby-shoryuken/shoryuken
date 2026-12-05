@@ -24,7 +24,9 @@ RSpec.describe Shoryuken::Options do
   describe '.configure' do
     let(:middleware) { Class.new }
 
-    after { Shoryuken.client_middleware { |chain| chain.remove(middleware) } }
+    after do
+      Shoryuken.configure { |config| config.client_middleware { |chain| chain.remove(middleware) } }
+    end
 
     [true, false].each do |server|
       context "when server? is #{server}" do
