@@ -46,15 +46,16 @@ RSpec.describe Shoryuken::Processor do
       end
 
       before do
-        worker = stub_const(
+        stub_const(
           'WorkerCalledMiddlewareWorker',
           Class.new do
             include Shoryuken::Worker
 
+            shoryuken_options queue: 'worker_called_middleware'
+
             def perform(sqs_msg, body); end
           end
         )
-        worker.shoryuken_options queue: 'worker_called_middleware'
       end
 
       context 'server' do
