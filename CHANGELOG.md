@@ -5,12 +5,37 @@
     `start` exited 0 and the daemon crashed with a `TypeError`
   - A `logfile` in the config file with `-d` on the CLI is accepted; it failed with `You should set a logfile if you're
     going to daemonize`
-  - `start -d` prints `[FAIL] <message> (<error class>)` and exits 1 in the launching process on an invalid option
-    value and, when there is nothing to require (`-r`), on a missing queue or an unknown `polling_strategy`; it exited 0
-    and the error went only to the logfile
+  - `start -d` prints `[FAIL] <message> (<error class>)` to stderr and exits 1 in the launching process on an invalid
+    option value and, when there is nothing to require (`-r`), on a missing queue or an unknown `polling_strategy`; it
+    exited 0 and the error went only to the logfile
 
 - Fix: the process removes its pidfile (`-P`, `pidfile:`) when it exits, if the file still holds its pid; a stopped or
   failed process left a dead pid in it
+
+- Enhancement: `shoryuken start -R` logs a warning when the total concurrency of all groups is larger than the
+  ActiveRecord connection pool, naming both numbers and `max_connections` (`pool` before Rails 8.1)
+  - A new Rails 8.1 app has a pool of 5 and Shoryuken a default concurrency of 25: jobs that waited longer than the
+    checkout timeout (5 s by default) for a free connection failed with `ActiveRecord::ConnectionTimeoutError`, and
+    nothing said why at boot
+  - The check reads the pool size without connecting and loads `ActiveRecord::Base` for it. It is skipped when the
+    pool cannot be read, for example without `config/database.yml`
+
+- Fix: `shoryuken start` traps INT, TERM, USR1, TSTP and TTIN again after it loads the application (Rails or the `-r`
+  files), and logs a warning that names where a replaced handler was defined
+  - A gem or initializer that trapped a signal when it was required replaced Shoryuken's handler: TERM then skipped the
+    shutdown, and in-flight messages waited out their visibility timeout. aws-advanced-ruby-driver-wrapper 1.1.0
+    did this with INT and TERM
+  - An application handler for these signals no longer runs in `shoryuken start`
+
+- Breaking: `shoryuken check`, `shoryuken sqs` and the daemonize check of `shoryuken start` (`-d` without `-L`)
+  print their `[FAIL]` lines to stderr, not stdout
+  - The exit status stays 1. A script that reads the failure from stdout must read stderr
+  - `[FAIL]` lines of `check`, `sqs` and `start` are red when stderr is a terminal, whether or not stdout is one
+
+- Fix: `shoryuken check` rejects a `polling_strategy` passed to `Shoryuken.add_group` in Ruby when it names no
+  strategy, with `[FAIL] groups.<group>.polling_strategy ...` and exit status 1
+  - `check` passed with "Configuration OK"; `start` failed only when it built the managers. `start` now fails
+    before it, and its `[FAIL]` line names the key path
 
 - Breaking: The `aws` section of `config/shoryuken.yml` reaches a process that enqueues without running `shoryuken`
   (a raw worker's `perform_async`/`perform_in`/`perform_at`, the ActiveJob adapters) and `shoryuken sqs`, not only the
@@ -48,7 +73,8 @@
   instance (`worker.singleton_class.shoryuken_options_hash = ...`), as with Rails `class_attribute`
   - It returned the class options
 
-- Fix: A TERM or INT sent during the graceful stop of a TSTP or USR1 stops the process within `timeout`
+- Fix: A TERM or INT sent during the graceful stop of a TSTP or USR1 stops the process within `timeout`, plus,
+  when busy workers are killed, up to 1 s and the requests that make their messages visible again
   - It waited for the graceful stop to end first, which waits for an in-flight long poll (up to `wait_time_seconds`)
     outside `timeout`
   - The lifecycle events and `stop_callback` still run once
@@ -86,6 +112,17 @@
   - The arguments are formatted as in the Rails enqueue log line: a GlobalID record is logged as its global id
   - It logged `job.inspect`, so the job arguments and the SQS message body reached the log even with
     `self.log_arguments = false`
+
+- Fix: `shoryuken sqs mv` and `shoryuken sqs requeue` print a `[FAIL]` line and exit with 1 when a whole
+  `send_message_batch` request fails (a network error, `AccessDenied`, `BatchEntryIdsNotDistinct`)
+  - Both raised the error with a backtrace and printed no counts
+  - `mv` deletes each accepted batch from the source right after it is sent; it deleted nothing, so a re-run sent the
+    batches before the error to the target again
+  - `mv` makes the messages it did not move (rejected entries and the unsent rest) visible again in the source; they
+    stayed in flight until the source visibility timeout ended
+  - `requeue` names the lines of the dump file it sent and the entries the queue rejected, so a re-run can resume
+    after them
+  - After a failed `delete_message_batch` request `mv` stops sending and names the moved messages it could not delete
 
 - Fix: `perform_async`, `perform_in` and `perform_at` of a raw worker with several queues (an Array, or a lambda that
   returns several) raise a `Shoryuken::Errors::QueueNotSpecifiedError` that names the worker and its queues and asks
@@ -289,8 +326,9 @@
     TERM/USR1 handlers exit right after the launcher stops, which killed the background send
   - `Launcher#stop`/`#stop!` now call `wait_for_pending_sends` on every loaded ActiveJob adapter that supports it
     (including adapters set on a single job class) after the executor shutdown
-  - The executor shutdown and the drain together stay within `timeout`; a drain that runs out of time or fails is
-    logged and does not break shutdown
+  - The executor shutdown and the drain together stay within `timeout`, plus, when busy workers are killed, up to
+    1 s and the requests that make their messages visible again; a drain that runs out of time or fails is logged
+    and does not break shutdown
 
 - Breaking: Drop support for Ruby 3.2 (EOL March 2026)
   - Minimum required Ruby version is now 3.3.0
@@ -355,6 +393,10 @@
     `attempts` never exceeds `max_attempts`; the broad rescue is unchanged (the AWS SDK already retries
     throttling/5xx/networking internally) and now carries specs for retry, exhaustion, and the backoff schedule
 
+- Fix: Requiring `active_job/queue_adapters/shoryuken_adapter` or `shoryuken_concurrent_send_adapter` before
+  `shoryuken` no longer raises `NameError: uninitialized constant ActiveJob::QueueAdapters::ShoryukenAdapter`
+  - `require 'shoryuken'` with ActiveJob loaded now autoloads both adapter classes instead of requiring their files
+
 ## [7.0.4] - 2026-09-23
 
 - Fix: `shoryuken sqs dump`/`mv` no longer stop early on real SQS (mensfeld)
@@ -395,6 +437,11 @@
   - When the executor rejected a worker with `Concurrent::RejectedExecutionError` (a hard stop racing the
     `running?` check, or a saturated bounded custom `launcher_executor`), the rejected worker stayed counted as busy
   - With a bounded executor, dispatch stalled and the group silently stopped processing (#1029)
+
+- Fix: `Queue#send_messages` now logs every entry that failed in a batch send (mensfeld)
+  - SQS reports a failed entry (e.g. throttling, an oversize or malformed entry) in the response instead of
+    raising, and it was dropped with no log, also for jobs enqueued with `ActiveJob.perform_all_later`
+  - Each failure is now logged as an error. The response is still returned unchanged
 
 ## [7.0.3] - 2026-07-10
 
@@ -465,6 +512,33 @@
   - It now re-raises non-retryable exceptions so the message gets deleted. The classification is shared by
     both middlewares via `NonRetryableException.non_retryable?`
 
+- Fix: `auto_visibility_timeout` no longer fails every message when the queue's visibility timeout is 5 seconds or less (mensfeld)
+  - The extension timer was scheduled 5 seconds before the visibility timeout expired. For such timeouts that
+    interval was not positive, so `TimerTask` raised `ArgumentError` before the worker ran
+  - For such timeouts the visibility is now extended after half the timeout. With a timeout of 0 or less, a warning
+    is logged and the visibility is not extended. The worker runs in both cases
+
+- Fix: `shoryuken sqs requeue` and `mv` no longer crash on a message attribute with no string or binary value (mensfeld)
+  - To keep each batch under the SQS batch size limit, the CLI adds up the size of every message attribute. Such an
+    attribute (e.g. a list-type attribute) raised a `TypeError` there and aborted the whole batch. Its value now adds
+    0 bytes to that size
+
+- Fix: The visibility-extension timer of `auto_visibility_timeout` now runs at normal thread priority (mensfeld)
+  - It inherited the worker thread's lowered priority (`Shoryuken.thread_priority`, default -1). Under CPU contention
+    a delayed extension could miss the visibility timeout, so SQS delivered the message again while it was still
+    being processed
+
+- Fix: Every class registered with `CurrentAttributes.persist` is now reset after each job (mensfeld)
+  - Only the classes whose attributes were in the message were reset. With `enable_reloading` off (the default), a
+    value set during a job whose message had no attributes of a class (e.g. enqueued before `persist` was configured,
+    or by another producer) could leak into the next job on the same worker thread
+
+- Fix: A FIFO queue without a batch worker now receives one message at a time also when the `QueueConfiguration`
+  options of a custom polling strategy set `max_number_of_messages` (mensfeld)
+  - That option replaced the one-message cap, so SQS could return several messages of one message group, and they
+    were processed in parallel, out of order
+  - The cap is now applied after these options. The built-in polling strategies are not affected
+
 - Enhancement: Use dynamic Ruby warning category opt-in in test helpers (mensfeld)
   - Test helpers enable all non-deprecated, non-experimental warning categories via `Warning.categories`
     instead of a version-gated `Warning[:performance]`
@@ -507,6 +581,22 @@
   - `Shoryuken::Errors::InvalidDelayError` for delays exceeding SQS 15-minute maximum
   - `Shoryuken::Errors::InvalidArnError` for invalid ARN format
   - Replaces generic Ruby exceptions (ArgumentError, RuntimeError) with specific error types
+
+- Breaking: Rename the ActiveJob wrapper class from `ActiveJob::QueueAdapters::ShoryukenAdapter::JobWrapper` to
+  `Shoryuken::ActiveJob::JobWrapper`
+  - Each ActiveJob message carries this name in its `shoryuken_class` message attribute. A worker of one version
+    cannot use the name in a message enqueued by the other and falls back to the worker registered for the queue.
+    With none registered, it logs `No worker found for <queue>` and does not delete the message
+  - Drain the ActiveJob queues before you deploy 7.0 or roll back to 6.x; do not run 6.x and 7.0 workers or
+    producers side by side
+  - [#902](https://github.com/ruby-shoryuken/shoryuken/pull/902)
+
+- Breaking: Move the ActiveJob adapter files to Rails-compliant paths; a `require` of an old path raises `LoadError`
+  - `shoryuken/extensions/active_job_adapter` is now `active_job/queue_adapters/shoryuken_adapter`
+  - `shoryuken/extensions/active_job_concurrent_send_adapter` is now
+    `active_job/queue_adapters/shoryuken_concurrent_send_adapter`
+  - `shoryuken/extensions/active_job_extensions` is now `active_job/extensions`
+  - [#902](https://github.com/ruby-shoryuken/shoryuken/pull/902)
 
 - Removed: `Shoryuken::Shutdown` class
   - This class was unused since the Celluloid removal in 2016
@@ -557,7 +647,7 @@
   - Users on Ruby 3.1 should upgrade or remain on Shoryuken 6.x
 
 - Breaking: Remove support for Rails versions older than 7.2
-  - Rails 7.0 and 7.1 have reached end-of-life (April 2025) and are no longer supported
+  - Rails 7.0 (April 2025) and 7.1 (October 2025) have reached end-of-life and are no longer supported
   - Supported Rails versions: 7.2, 8.0, and 8.1
   - Users on older Rails versions should upgrade or remain on Shoryuken 6.x
 
@@ -573,8 +663,8 @@
 
 - Enhancement: Replace Concurrent::Hash with pure Ruby AtomicHash
   - Removes external dependency on concurrent-ruby for hash operations
-  - Introduces Shoryuken::Helpers::AtomicHash with mutex-protected writes and concurrent reads
-  - Ensures JRuby compatibility while maintaining high performance for read-heavy workloads
+  - Introduces Shoryuken::Helpers::AtomicHash with every operation guarded by a Mutex
+  - Ensures JRuby compatibility
   - [#866](https://github.com/ruby-shoryuken/shoryuken/pull/866)
   - [#867](https://github.com/ruby-shoryuken/shoryuken/pull/867)
   - [#868](https://github.com/ruby-shoryuken/shoryuken/pull/868)
@@ -618,14 +708,6 @@
 - Fix integration tests by updating aws-sdk-sqs and replacing moto with LocalStack
   - [#782](https://github.com/ruby-shoryuken/shoryuken/pull/782)
   - [#783](https://github.com/ruby-shoryuken/shoryuken/pull/783)
-
-- Breaking: Remove support of Ruby versions older than 3.1
-  - [#783](https://github.com/ruby-shoryuken/shoryuken/pull/783)
-  - [#850](https://github.com/ruby-shoryuken/shoryuken/pull/850)
-
-- Breaking: Remove support of Rails versions older than 7.0
-  - [#783](https://github.com/ruby-shoryuken/shoryuken/pull/783)
-  - [#850](https://github.com/ruby-shoryuken/shoryuken/pull/850)
 
 - Breaking: Require `aws-sdk-sqs` `>=` `1.66`:
   - [#783](https://github.com/ruby-shoryuken/shoryuken/pull/783)

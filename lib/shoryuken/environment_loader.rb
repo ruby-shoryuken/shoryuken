@@ -12,23 +12,23 @@ module Shoryuken
     # @return [Hash] the configuration options
     attr_reader :options
 
-    # Sets up a new EnvironmentLoader with the given options
-    #
-    # @param options [Hash] configuration options
-    # @option options [String] :config_file path to the configuration file
-    # @option options [Boolean] :rails whether to initialize Rails
-    # @option options [String] :logfile path to the log file
-    # @option options [Boolean] :verbose whether to enable verbose logging
-    # @option options [String] :require path to require workers from
-    # @option options [Integer] :concurrency number of concurrent workers
-    # @return [Shoryuken::EnvironmentLoader] the configured instance
-    def self.setup_options(options)
-      instance = new(options)
-      instance.setup_options
-      instance
-    end
-
     class << self
+      # Sets up a new EnvironmentLoader with the given options
+      #
+      # @param options [Hash] configuration options
+      # @option options [String] :config_file path to the configuration file
+      # @option options [Boolean] :rails whether to initialize Rails
+      # @option options [String] :logfile path to the log file
+      # @option options [Boolean] :verbose whether to enable verbose logging
+      # @option options [String] :require path to require workers from
+      # @option options [Integer] :concurrency number of concurrent workers
+      # @return [Shoryuken::EnvironmentLoader] the configured instance
+      def setup_options(options)
+        instance = new(options)
+        instance.setup_options
+        instance
+      end
+
       # Reads and parses a configuration file
       #
       # @param path [String, Pathname] path to the configuration file
@@ -43,14 +43,14 @@ module Shoryuken
           {}
         end
       end
-    end
 
-    # Loads the environment for Rails console usage
-    #
-    # @return [void]
-    def self.load_for_rails_console
-      instance = setup_options(config_file: Rails.root.join('config', 'shoryuken.yml'))
-      instance.load
+      # Loads the environment for Rails console usage
+      #
+      # @return [void]
+      def load_for_rails_console
+        instance = setup_options(config_file: Rails.root.join('config', 'shoryuken.yml'))
+        instance.load
+      end
     end
 
     # Initializes a new EnvironmentLoader with the given options
@@ -83,9 +83,10 @@ module Shoryuken
     def load
       validate_options
       load_queues_and_workers
-      Contracts::PollingStrategies.new.validate!(Shoryuken.options)
+      validate_polling_strategies
       validate_queues
       validate_workers
+      validate_database_pool if load_rails?
     end
 
     # Loads and validates the environment like {#load}, without starting to process, and returns as problems what
@@ -99,7 +100,7 @@ module Shoryuken
       validate_options
       validate_logfile
       load_queues_and_workers
-      Contracts::PollingStrategies.new.validate!(Shoryuken.options)
+      validate_polling_strategies
 
       return ['No queues supplied'] if Shoryuken.ungrouped_queues.empty?
 
@@ -147,6 +148,17 @@ module Shoryuken
       prefix_active_job_queue_names
       parse_queues
       require_workers
+    end
+
+    # Checks that each polling strategy name resolves, from the options and from the groups added with
+    # {Options#add_group} in Ruby
+    #
+    # @return [void]
+    # @raise [Errors::InvalidPollingStrategyError] if a polling strategy name does not resolve
+    def validate_polling_strategies
+      contract = Contracts::PollingStrategies.new
+      contract.validate!(Shoryuken.options)
+      contract.validate!({ groups: Shoryuken.groups })
     end
 
     # Merges configuration file options with runtime options
@@ -315,6 +327,31 @@ module Shoryuken
       MSG
 
       raise Errors::QueueNotFoundError, error_msg
+    end
+
+    # Warns when the worker threads of all groups outnumber the connections of the ActiveRecord pool, as jobs that use
+    # the database then wait for a connection and can fail with ActiveRecord::ConnectionTimeoutError. Reads the pool
+    # size from the database configuration without connecting. When it cannot read it, it logs why at debug level and
+    # skips the check
+    #
+    # @return [void]
+    def validate_database_pool
+      return unless defined?(::ActiveRecord::Base)
+
+      pool_size = ::ActiveRecord::Base.connection_pool.size
+      concurrency = Shoryuken.groups.values.sum { |group| group[:concurrency] }
+      return if concurrency <= pool_size
+
+      Shoryuken.logger.warn do
+        "Total concurrency #{concurrency} is larger than the ActiveRecord connection pool size #{pool_size}, " \
+          'so jobs that use the database can fail with ActiveRecord::ConnectionTimeoutError. ' \
+          "Set max_connections (pool before Rails 8.1) in config/database.yml to at least #{concurrency}, " \
+          'for example through RAILS_MAX_THREADS, or lower the concurrency'
+      end
+    rescue StandardError => e
+      Shoryuken.logger.debug do
+        "Skipped the ActiveRecord connection pool check: #{e.class}: #{e.message.lines.map(&:strip).join(' ')}"
+      end
     end
 
     # Validates that all queues have registered workers and that each worker's perform takes the message and body

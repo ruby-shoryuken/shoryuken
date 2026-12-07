@@ -67,6 +67,19 @@ RSpec.describe Shoryuken::EnvironmentLoader do
         expect(subject).to have_received(:require_workers)
       end
     end
+
+    context 'when a group added with add_group in a required file names an unknown polling strategy' do
+      before do
+        allow(subject).to receive(:require_workers) do
+          Shoryuken.add_group('ruby_group', 1, polling_strategy: 'NoSuchStrategy')
+        end
+      end
+
+      it 'raises naming the group' do
+        expect { subject.load }
+          .to raise_error(Shoryuken::Errors::InvalidPollingStrategyError, /groups\.ruby_group\.polling_strategy/)
+      end
+    end
   end
 
   describe '#check' do
@@ -113,6 +126,33 @@ RSpec.describe Shoryuken::EnvironmentLoader do
         expect { subject.check }
           .to raise_error(Shoryuken::Errors::InvalidPollingStrategyError, /groups\.custom\.polling_strategy/)
         expect(subject).to have_received(:require_workers)
+      end
+    end
+
+    context 'when a group added with add_group in a required file names an unknown polling strategy' do
+      before do
+        allow(subject).to receive(:require_workers) do
+          Shoryuken.add_group('custom', 1, polling_strategy: 'NoSuchStrategy')
+          Shoryuken.add_queue('queue1', 1, 'custom')
+        end
+      end
+
+      it 'raises naming the group' do
+        expect { subject.check }
+          .to raise_error(Shoryuken::Errors::InvalidPollingStrategyError, /groups\.custom\.polling_strategy/)
+      end
+    end
+
+    context 'when a group added with add_group in a required file names a defined strategy' do
+      before do
+        allow(subject).to receive(:require_workers) do
+          Shoryuken.add_group('custom', 1, polling_strategy: 'Shoryuken::Polling::StrictPriority')
+          Shoryuken.add_queue('queue1', 1, 'custom')
+        end
+      end
+
+      it 'returns no problems' do
+        expect(subject.check).to eq([])
       end
     end
 
@@ -665,6 +705,88 @@ RSpec.describe Shoryuken::EnvironmentLoader do
     end
   end
 
+  describe 'database pool check' do
+    subject { described_class.new(rails: true) }
+
+    let(:connection_pool) { instance_double('ActiveRecord::ConnectionAdapters::ConnectionPool', size: 5) }
+    let(:warnings) { [] }
+
+    before do
+      Shoryuken.groups.clear
+      allow(subject).to receive(:prefix_active_job_queue_names)
+      allow(subject).to receive(:require_workers)
+      allow(subject).to receive(:validate_queues)
+      allow(subject).to receive(:validate_workers)
+      stub_const('ActiveRecord::Base', Class.new)
+      allow(ActiveRecord::Base).to receive(:connection_pool).and_return(connection_pool)
+      Shoryuken.options[:concurrency] = 3
+      Shoryuken.options[:queues] = ['queue1']
+      Shoryuken.options[:groups] = [['other', { queues: ['queue2'], concurrency: 4 }]]
+      allow(Shoryuken.logger).to receive(:warn) { |&message| warnings << message.call }
+    end
+
+    it 'warns when the total concurrency of all groups is larger than the pool' do
+      subject.load
+
+      expect(warnings).to include(
+        'Total concurrency 7 is larger than the ActiveRecord connection pool size 5, so jobs that use the ' \
+          'database can fail with ActiveRecord::ConnectionTimeoutError. Set max_connections (pool before Rails 8.1) ' \
+          'in config/database.yml to at least 7, for example through RAILS_MAX_THREADS, or lower the concurrency'
+      )
+    end
+
+    context 'when the pool is as large as the total concurrency' do
+      let(:connection_pool) { instance_double('ActiveRecord::ConnectionAdapters::ConnectionPool', size: 7) }
+
+      it 'does not warn' do
+        subject.load
+
+        expect(warnings.grep(/connection pool/)).to be_empty
+      end
+    end
+
+    context 'when Rails is not loaded' do
+      subject { described_class.new({}) }
+
+      it 'does not check the pool' do
+        expect(ActiveRecord::Base).not_to receive(:connection_pool)
+
+        subject.load
+      end
+    end
+
+    context 'when ActiveRecord is not loaded' do
+      before { hide_const('ActiveRecord') }
+
+      it 'does not warn' do
+        subject.load
+
+        expect(warnings.grep(/connection pool/)).to be_empty
+      end
+    end
+
+    context 'when the pool cannot be read' do
+      before do
+        allow(ActiveRecord::Base).to receive(:connection_pool).and_raise(
+          RuntimeError, "Cannot load database configuration:\nNo such file - [\"config/database.yml\"]"
+        )
+      end
+
+      it 'logs why at debug level and does not warn or raise' do
+        debug_messages = []
+        allow(Shoryuken.logger).to receive(:debug) { |&message| debug_messages << message.call }
+
+        subject.load
+
+        expect(warnings.grep(/connection pool/)).to be_empty
+        expect(debug_messages).to include(
+          'Skipped the ActiveRecord connection pool check: RuntimeError: Cannot load database configuration: ' \
+          'No such file - ["config/database.yml"]'
+        )
+      end
+    end
+  end
+
   describe '#parse_queues loads default queues' do
     before do
       allow(subject).to receive(:initialize_rails)
@@ -719,6 +841,11 @@ RSpec.describe Shoryuken::EnvironmentLoader do
       allow(Shoryuken).to receive(:active_job?).and_return(true)
 
       Shoryuken.active_job_queue_name_prefixing = true
+    end
+
+    after do
+      ActiveJob::Base.queue_name_prefix    = nil
+      ActiveJob::Base.queue_name_delimiter = '_'
     end
 
     specify do
