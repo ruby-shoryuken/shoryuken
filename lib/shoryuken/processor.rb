@@ -78,9 +78,9 @@ module Shoryuken
     # Names an exception handler for the log without its state: a handler object can hold a token or a webhook URL
     #
     # @param handler [#call] the exception handler
-    # @return [String] the module name or the Proc location, otherwise the handler's class name
+    # @return [String] the module name or the Proc location, otherwise the handler's class
     def exception_handler_label(handler)
-      handler.is_a?(Module) || handler.is_a?(Proc) ? handler.inspect : handler.class.name
+      handler.is_a?(Module) || handler.is_a?(Proc) ? handler.inspect : handler.class.to_s
     end
 
     # Sets back the Fiber scheduler of the thread when the job left another one set: the next job on this pooled thread

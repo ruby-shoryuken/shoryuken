@@ -209,6 +209,21 @@ RSpec.describe Shoryuken::Processor do
         expect(handled).to eq([['job failed', queue]])
       end
 
+      it 'logs a handler object of an anonymous class by its class' do
+        handler_class = Class.new do
+          def call(*)
+            raise IOError, 'webhook down'
+          end
+        end
+        Shoryuken.exception_handlers = [handler_class.new]
+        messages = []
+        allow(Shoryuken.logger).to receive(:error) { |&block| messages << block.call }
+
+        expect { subject.process }.to raise_error(RuntimeError, 'job failed')
+        expect(messages).to eq(["Exception handler #{handler_class} failed: IOError: webhook down"])
+        expect(handler_class.to_s).to start_with('#<Class:0x')
+      end
+
       it 'logs a handler module by its name' do
         stub_const('FailingNotifier', Module.new)
         FailingNotifier.define_singleton_method(:call) { |*| raise IOError, 'notifier down' }
