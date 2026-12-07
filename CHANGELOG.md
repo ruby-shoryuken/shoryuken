@@ -1,5 +1,10 @@
 ## [Unreleased]
 
+- Fix: an exception handler that raises no longer stops the others: Shoryuken logs its error, calls the next handlers
+  and re-raises the job error
+  - Before, the remaining handlers were skipped and the job error was replaced by the handler's error
+  - Only a `StandardError` from a handler is rescued; others (`Interrupt`, `SystemExit`) still propagate
+
 - Enhancement: `shoryuken start -R` logs a warning when the total concurrency of all groups is larger than the
   ActiveRecord connection pool, naming both numbers and `max_connections` (`pool` before Rails 8.1)
   - A new Rails 8.1 app has a pool of 5 and Shoryuken a default concurrency of 25: jobs that waited longer than the

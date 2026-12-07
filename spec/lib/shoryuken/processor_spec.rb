@@ -162,6 +162,43 @@ RSpec.describe Shoryuken::Processor do
       end
     end
 
+    context 'when an exception handler raises' do
+      let(:failing_handler) { ->(_error, _queue, _sqs_msg) { raise ArgumentError, 'notifier down' } }
+      let(:handled) { [] }
+      let(:recording_handler) { ->(error, handler_queue, _sqs_msg) { handled << [error.message, handler_queue] } }
+
+      before do
+        allow_any_instance_of(TestWorker).to receive(:perform).and_raise(RuntimeError, 'job failed')
+        Shoryuken.exception_handlers = [failing_handler, recording_handler]
+      end
+
+      it 'calls the next handlers and re-raises the job error' do
+        allow(Shoryuken.logger).to receive(:error)
+
+        expect { subject.process }.to raise_error(RuntimeError, 'job failed')
+        expect(handled).to eq([['job failed', queue]])
+      end
+
+      it 'logs the handler failure' do
+        messages = []
+        allow(Shoryuken.logger).to receive(:error) { |&block| messages << block.call }
+
+        expect { subject.process }.to raise_error(RuntimeError, 'job failed')
+        expect(messages).to eq(["Exception handler #{failing_handler.inspect} failed: ArgumentError: notifier down"])
+      end
+    end
+
+    context 'when an exception handler raises a non-StandardError' do
+      before do
+        allow_any_instance_of(TestWorker).to receive(:perform).and_raise(RuntimeError, 'job failed')
+        Shoryuken.exception_handlers = [->(_error, _queue, _sqs_msg) { raise Interrupt }]
+      end
+
+      it 'lets it propagate' do
+        expect { subject.process }.to raise_error(Interrupt)
+      end
+    end
+
     it 'does not warn when the worker leaves no Fiber scheduler set' do
       allow_any_instance_of(TestWorker).to receive(:perform)
       allow(sqs_queue).to receive(:delete_messages)
