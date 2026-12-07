@@ -72,7 +72,15 @@ module Shoryuken
     def call_exception_handler(handler, error)
       handler.call(error, queue, sqs_msg)
     rescue StandardError => e
-      logger.error { "Exception handler #{handler.inspect} failed: #{e.class}: #{e.message}" }
+      logger.error { "Exception handler #{exception_handler_label(handler)} failed: #{e.class}: #{e.message}" }
+    end
+
+    # Names an exception handler for the log without its state: a handler object can hold a token or a webhook URL
+    #
+    # @param handler [#call] the exception handler
+    # @return [String] the module name or the Proc location, otherwise the handler's class name
+    def exception_handler_label(handler)
+      handler.is_a?(Module) || handler.is_a?(Proc) ? handler.inspect : handler.class.name
     end
 
     # Sets back the Fiber scheduler of the thread when the job left another one set: the next job on this pooled thread

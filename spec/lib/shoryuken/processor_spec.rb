@@ -186,6 +186,39 @@ RSpec.describe Shoryuken::Processor do
         expect { subject.process }.to raise_error(RuntimeError, 'job failed')
         expect(messages).to eq(["Exception handler #{failing_handler.inspect} failed: ArgumentError: notifier down"])
       end
+
+      it 'logs a handler object by its class name, not its state' do
+        stub_const(
+          'WebhookNotifier',
+          Class.new do
+            def initialize(url)
+              @url = url
+            end
+
+            def call(*)
+              raise IOError, 'webhook down'
+            end
+          end
+        )
+        Shoryuken.exception_handlers = [WebhookNotifier.new('https://hooks.example.com/SECRET'), recording_handler]
+        messages = []
+        allow(Shoryuken.logger).to receive(:error) { |&block| messages << block.call }
+
+        expect { subject.process }.to raise_error(RuntimeError, 'job failed')
+        expect(messages).to eq(['Exception handler WebhookNotifier failed: IOError: webhook down'])
+        expect(handled).to eq([['job failed', queue]])
+      end
+
+      it 'logs a handler module by its name' do
+        stub_const('FailingNotifier', Module.new)
+        FailingNotifier.define_singleton_method(:call) { |*| raise IOError, 'notifier down' }
+        Shoryuken.exception_handlers = [FailingNotifier]
+        messages = []
+        allow(Shoryuken.logger).to receive(:error) { |&block| messages << block.call }
+
+        expect { subject.process }.to raise_error(RuntimeError, 'job failed')
+        expect(messages).to eq(['Exception handler FailingNotifier failed: IOError: notifier down'])
+      end
     end
 
     context 'when an exception handler raises a non-StandardError' do
