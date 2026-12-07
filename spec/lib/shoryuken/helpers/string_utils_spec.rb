@@ -42,14 +42,8 @@ RSpec.describe Shoryuken::Helpers::StringUtils do
 
     context 'with dynamically defined constants' do
       before do
-        # Define a temporary constant for testing
-        Object.const_set('TempTestClass', Class.new)
-        TempTestClass.const_set('NestedClass', Class.new)
-      end
-
-      after do
-        # Clean up the temporary constant
-        Object.send(:remove_const, 'TempTestClass') if Object.const_defined?('TempTestClass')
+        stub_const('TempTestClass', Class.new)
+        stub_const('TempTestClass::NestedClass', Class.new)
       end
 
       it 'finds dynamically defined constants' do
@@ -70,20 +64,7 @@ RSpec.describe Shoryuken::Helpers::StringUtils do
 
     context 'with worker class scenarios' do
       before do
-        # Simulate typical worker class scenarios
-        unless Object.const_defined?('MyApp')
-          Object.const_set('MyApp', Module.new)
-        end
-
-        unless MyApp.const_defined?('EmailWorker')
-          MyApp.const_set('EmailWorker', Class.new)
-        end
-      end
-
-      after do
-        # Clean up
-        MyApp.send(:remove_const, 'EmailWorker') if MyApp.const_defined?('EmailWorker')
-        Object.send(:remove_const, 'MyApp') if Object.const_defined?('MyApp')
+        stub_const('MyApp::EmailWorker', Class.new)
       end
 
       it 'loads worker classes from string names' do
@@ -105,13 +86,9 @@ RSpec.describe Shoryuken::Helpers::StringUtils do
       end
 
       it 'handles single character constant names' do
-        # Define a single character constant for testing
-        Object.const_set('A', Class.new) unless Object.const_defined?('A')
+        stub_const('A', Class.new)
 
         expect(described_class.constantize('A')).to eq(A)
-
-        # Clean up
-        Object.send(:remove_const, 'A') if Object.const_defined?('A')
       end
     end
 
