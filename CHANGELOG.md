@@ -1,5 +1,12 @@
 ## [Unreleased]
 
+- Fix: requiring `shoryuken` no longer loads `ActiveJob::Base`, so `config.active_job` settings made in
+  `config/initializers` (such as `queue_adapter` and `queue_name_prefix`) take effect, in the app and in
+  `shoryuken start -R`
+  - Before, Rails applied `config.active_job` while `Bundler.require` ran, before the initializers: the app kept the
+    adapter and prefix set in `config/application.rb` (or Rails' defaults), with no error
+  - The `ActiveJob::Base` extensions are added when Active Job loads it
+
 - Enhancement: `shoryuken start -R` logs a warning when the total concurrency of all groups is larger than the
   ActiveRecord connection pool, naming both numbers and `max_connections` (`pool` before Rails 8.1)
   - A new Rails 8.1 app has a pool of 5 and Shoryuken a default concurrency of 25: jobs that waited longer than the
