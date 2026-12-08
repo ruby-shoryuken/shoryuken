@@ -7,6 +7,18 @@
     their defaults, so the next job on the same thread does not run with the values of that job. The warning names
     the class as before
 
+- Fix: daemon mode checks the merged options (config file and CLI) and reports startup errors before it forks
+  - `daemon: true` in the config file without a `logfile` makes `shoryuken check` fail and `shoryuken start` exit 1;
+    `start` exited 0 and the daemon crashed with a `TypeError`
+  - A `logfile` in the config file with `-d` on the CLI is accepted; it failed with `You should set a logfile if you're
+    going to daemonize`
+  - `start -d` prints `[FAIL] <message> (<error class>)` to stderr and exits 1 in the launching process on an invalid
+    option value and, when there is nothing to require (`-r`), on a missing queue or an unknown `polling_strategy`; it
+    exited 0 and the error went only to the logfile
+
+- Fix: the process removes its pidfile (`-P`, `pidfile:`) when it exits, if the file still holds its pid; a stopped or
+  failed process left a dead pid in it
+
 - Enhancement: `shoryuken start -R` logs a warning when the total concurrency of all groups is larger than the
   ActiveRecord connection pool, naming both numbers and `max_connections` (`pool` before Rails 8.1)
   - A new Rails 8.1 app has a pool of 5 and Shoryuken a default concurrency of 25: jobs that waited longer than the
@@ -238,6 +250,13 @@
 
 - Fix: A missing queue reported by SQS as `QueueDoesNotExist` (the error the current SQS JSON protocol raises) now
   gets the same "queue(s) do not exist" error on startup as `NonExistentQueue`, instead of the raw SQS error
+
+- Fix: `Shoryuken::Client.queues`, a raw worker `perform_async`, `perform_in` and `perform_at`, and ActiveJob
+  `perform_later` and `perform_all_later` raise `Shoryuken::Errors::QueueNotFoundError` for a missing queue reported
+  by SQS as `QueueDoesNotExist`, as for `NonExistentQueue`
+  - They raised the raw `Aws::SQS::Errors::QueueDoesNotExist`, the error of the current SQS JSON protocol and of
+    ElasticMQ, for a queue given by name, URL or ARN
+  - Code that rescued `Aws::SQS::Errors::QueueDoesNotExist` should rescue `Shoryuken::Errors::QueueNotFoundError`
 
 - Breaking: `shoryuken` exits with status 1 on an unknown command, an unknown option or an extra argument
   - Thor printed the error and exited with status 0, for `start`, `version` and the `sqs` subcommands, so scripts and
@@ -576,6 +595,22 @@
   - `Shoryuken::Errors::InvalidDelayError` for delays exceeding SQS 15-minute maximum
   - `Shoryuken::Errors::InvalidArnError` for invalid ARN format
   - Replaces generic Ruby exceptions (ArgumentError, RuntimeError) with specific error types
+
+- Breaking: Rename the ActiveJob wrapper class from `ActiveJob::QueueAdapters::ShoryukenAdapter::JobWrapper` to
+  `Shoryuken::ActiveJob::JobWrapper`
+  - Each ActiveJob message carries this name in its `shoryuken_class` message attribute. A worker of one version
+    cannot use the name in a message enqueued by the other and falls back to the worker registered for the queue.
+    With none registered, it logs `No worker found for <queue>` and does not delete the message
+  - Drain the ActiveJob queues before you deploy 7.0 or roll back to 6.x; do not run 6.x and 7.0 workers or
+    producers side by side
+  - [#902](https://github.com/ruby-shoryuken/shoryuken/pull/902)
+
+- Breaking: Move the ActiveJob adapter files to Rails-compliant paths; a `require` of an old path raises `LoadError`
+  - `shoryuken/extensions/active_job_adapter` is now `active_job/queue_adapters/shoryuken_adapter`
+  - `shoryuken/extensions/active_job_concurrent_send_adapter` is now
+    `active_job/queue_adapters/shoryuken_concurrent_send_adapter`
+  - `shoryuken/extensions/active_job_extensions` is now `active_job/extensions`
+  - [#902](https://github.com/ruby-shoryuken/shoryuken/pull/902)
 
 - Removed: `Shoryuken::Shutdown` class
   - This class was unused since the Celluloid removal in 2016
