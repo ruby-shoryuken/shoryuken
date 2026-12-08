@@ -598,11 +598,12 @@ module Shoryuken
         puts message
       end
 
-      # Tells whether {#say} prints in color
+      # Tells whether output to a stream is printed in color
       #
-      # @return [Boolean] whether {#say} prints in color
-      def colors?
-        $stdout.tty? && ENV['TERM'] != 'dumb' && ENV['NO_COLOR'].to_s.empty?
+      # @param io [IO] the stream
+      # @return [Boolean] whether output to the stream is printed in color
+      def colors?(io = $stdout)
+        io.tty? && ENV['TERM'] != 'dumb' && ENV['NO_COLOR'].to_s.empty?
       end
 
       # Prints entries as a formatted table
@@ -644,14 +645,24 @@ module Shoryuken
         column.to_s.ljust(size_with_padding)
       end
 
-      # Outputs a failure message and optionally exits
+      # Prints a failure message to stderr and optionally exits
       #
       # @param msg [String] the failure message
       # @param quit [Boolean] whether to exit the program
       # @return [void]
       def fail_task(msg, quit: true)
-        say "[FAIL] #{msg}", :red
+        say_failure "[FAIL] #{msg}"
         exit(1) if quit
+      end
+
+      private
+
+      # Prints a message to stderr, in red only when stderr is a terminal
+      #
+      # @param msg [String] the message
+      # @return [void]
+      def say_failure(msg)
+        $stderr.puts(colors?($stderr) ? "\e[#{COLORS.fetch(:red)}m#{msg}\e[0m" : msg)
       end
     end
   end

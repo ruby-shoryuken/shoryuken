@@ -14,6 +14,14 @@ module Shoryuken
     include Util
     include Singleton
 
+    # Written to the signal pipe by the graceful stop thread when it ends
+    GRACEFUL_STOP_DONE = 'GRACEFUL_STOP_DONE'
+    private_constant :GRACEFUL_STOP_DONE
+
+    # Signals the runner traps and handles on its main thread
+    SIGNALS = %w[INT TERM USR1 TSTP TTIN].freeze
+    private_constant :SIGNALS
+
     # @return [Shoryuken::Launcher, nil] the launcher instance, or nil if not yet initialized
     attr_reader :launcher
 
@@ -26,22 +34,27 @@ module Shoryuken
     # @option options [String] :config_file path to the configuration file
     # @return [void]
     def run(options)
-      self_read, self_write = IO.pipe
+      self_read, @self_write = IO.pipe
+      @graceful_stop = nil
+      @graceful_stop_done = false
+      @exit_after_graceful_stop = false
 
-      %w[INT TERM USR1 TSTP TTIN].each do |sig|
-        trap sig do
-          self_write.puts(sig)
-        end
-      rescue ArgumentError
-        puts "Signal #{sig} not supported"
-      end
+      trap_signals
 
       loader = EnvironmentLoader.setup_options(options)
+
+      # A daemon checks what it can before it forks, so these errors reach the launching process. Required files may
+      # start threads that the fork would kill (#219), so it loads before the fork only when there is nothing to require.
+      load_before_fork = Shoryuken.options[:daemon] && !Shoryuken.options[:require]
+      loader.validate_daemon_options if Shoryuken.options[:daemon]
+      loader.load if load_before_fork
 
       daemonize(Shoryuken.options)
       write_pid(Shoryuken.options)
 
-      loader.load
+      loader.load unless load_before_fork
+
+      restore_signal_traps
 
       initialize_concurrent_logger
 
@@ -68,6 +81,46 @@ module Shoryuken
     end
 
     private
+
+    # Traps the signals, so that one that arrives while the application loads waits in the pipe until the launcher
+    # runs
+    #
+    # @return [void]
+    def trap_signals
+      @signal_handlers = {}
+
+      SIGNALS.each do |sig|
+        handler = proc { @self_write.puts(sig) }
+        trap(sig, handler)
+        @signal_handlers[sig] = handler
+      rescue ArgumentError
+        puts "Signal #{sig} not supported"
+      end
+    end
+
+    # Traps the signals again after the application has loaded. A gem or initializer that traps INT or TERM when it
+    # is required replaces the runner's handler, and the process then skips the graceful shutdown.
+    #
+    # @return [void]
+    def restore_signal_traps
+      @signal_handlers.each do |sig, handler|
+        previous = trap(sig, handler)
+        next if previous.equal?(handler)
+
+        logger.warn do
+          "#{sig} handler was replaced while loading the application (#{describe_signal_handler(previous)}); " \
+            'Shoryuken restored its own'
+        end
+      end
+    end
+
+    # @param handler [Proc, String, nil] a handler returned by trap
+    # @return [String] where the handler was defined, or the command it runs
+    def describe_signal_handler(handler)
+      location = handler.source_location if handler.respond_to?(:source_location)
+
+      location ? "by #{location.join(':')}" : "with #{handler.inspect}"
+    end
 
     # Initializes the Concurrent Ruby logger
     #
@@ -111,7 +164,7 @@ module Shoryuken
       $stdin.reopen('/dev/null')
     end
 
-    # Writes the process ID to a file
+    # Writes the process ID to a file and removes the file at exit when it still holds that ID
     #
     # @param options [Hash] options containing the pidfile path
     # @option options [String] :pidfile path to write the PID file
@@ -119,7 +172,21 @@ module Shoryuken
     def write_pid(options)
       return unless (path = options[:pidfile])
 
+      path = File.expand_path(path)
       File.open(path, 'w') { |f| f.puts(Process.pid) }
+
+      # A process forked from this one inherits the hook, and a restarted one may already own the file
+      at_exit { remove_pid(path) }
+    end
+
+    # Removes the pidfile when it holds the ID of this process
+    #
+    # @param path [String] path of the PID file
+    # @return [void]
+    def remove_pid(path)
+      File.delete(path) if File.read(path).to_i == Process.pid
+    rescue SystemCallError
+      nil
     end
 
     # Executes a soft shutdown on USR1 signal. Exits with status 1 when a fatal dispatch error sent the signal, so a
@@ -129,8 +196,8 @@ module Shoryuken
     def execute_soft_shutdown
       logger.info { 'Received USR1, will soft shutdown' }
 
-      @launcher.stop
-      exit(@launcher.failed? ? 1 : 0)
+      @exit_after_graceful_stop = true
+      start_graceful_stop
     end
 
     # Executes a terminal stop on TSTP signal
@@ -139,7 +206,31 @@ module Shoryuken
     def execute_terminal_stop
       logger.info { 'Received TSTP, will stop accepting new work' }
 
-      @launcher.stop
+      start_graceful_stop
+    end
+
+    # Runs the graceful stop in a thread, so that a TERM or INT that arrives during it is still handled at once
+    #
+    # @return [void]
+    def start_graceful_stop
+      return finish_graceful_stop if @graceful_stop_done
+
+      @graceful_stop ||= Thread.new do
+        Thread.current.report_on_exception = false
+        @launcher.stop
+      ensure
+        @self_write.puts(GRACEFUL_STOP_DONE)
+      end
+    end
+
+    # Runs on the main thread once the graceful stop has ended. Raises its error, and exits after a soft shutdown.
+    #
+    # @return [void]
+    def finish_graceful_stop
+      @graceful_stop_done = true
+      @graceful_stop.value
+
+      exit(@launcher.failed? ? 1 : 0) if @exit_after_graceful_stop
     end
 
     # Prints backtraces of all threads
@@ -168,6 +259,7 @@ module Shoryuken
       when 'USR1' then execute_soft_shutdown
       when 'TTIN' then print_threads_backtrace
       when 'TSTP' then execute_terminal_stop
+      when GRACEFUL_STOP_DONE then finish_graceful_stop
       when 'TERM', 'INT'
         logger.info { "Received #{sig}, will shutdown" }
 
