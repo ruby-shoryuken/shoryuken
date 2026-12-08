@@ -9,6 +9,13 @@
     and the result is empty. Messages the middleware grows over the 1 MiB batch limit are sent in more requests; when
     a later one of them raises, its messages are reported in `failed` and the sent ones are kept
 
+- Fix: `Shoryuken::ActiveJob::CurrentAttributes` applies only the declared attributes of a persisted class when a job
+  runs, and skips every other key of its message entry
+  - It used to call any public class-level writer the class responds to
+  - When resetting a class after a job raises (for example in a `before_reset` callback), its attributes are set to
+    their defaults, so the next job on the same thread does not run with the values of that job. The warning names
+    the class as before
+
 - Fix: daemon mode checks the merged options (config file and CLI) and reports startup errors before it forks
   - `daemon: true` in the config file without a `logfile` makes `shoryuken check` fail and `shoryuken start` exit 1;
     `start` exited 0 and the daemon crashed with a `TypeError`
