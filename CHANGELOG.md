@@ -1,5 +1,17 @@
 ## [Unreleased]
 
+- Fix: daemon mode checks the merged options (config file and CLI) and reports startup errors before it forks
+  - `daemon: true` in the config file without a `logfile` makes `shoryuken check` fail and `shoryuken start` exit 1;
+    `start` exited 0 and the daemon crashed with a `TypeError`
+  - A `logfile` in the config file with `-d` on the CLI is accepted; it failed with `You should set a logfile if you're
+    going to daemonize`
+  - `start -d` prints `[FAIL] <message> (<error class>)` to stderr and exits 1 in the launching process on an invalid
+    option value and, when there is nothing to require (`-r`), on a missing queue or an unknown `polling_strategy`; it
+    exited 0 and the error went only to the logfile
+
+- Fix: the process removes its pidfile (`-P`, `pidfile:`) when it exits, if the file still holds its pid; a stopped or
+  failed process left a dead pid in it
+
 - Enhancement: `shoryuken start -R` logs a warning when the total concurrency of all groups is larger than the
   ActiveRecord connection pool, naming both numbers and `max_connections` (`pool` before Rails 8.1)
   - A new Rails 8.1 app has a pool of 5 and Shoryuken a default concurrency of 25: jobs that waited longer than the
