@@ -130,8 +130,11 @@ module Shoryuken
       return unless options[:daemon]
 
       files_to_reopen = []
+      # A File that does not own its descriptor may be a leftover whose number is now another IO's (logger's load-time
+      # File.new(fd, autoclose: false, path: '') probe). Even a failed reopen makes it own that descriptor, and its
+      # finalizer then closes the other IO, such as the signal pipe.
       ObjectSpace.each_object(File) do |file|
-        files_to_reopen << file unless file.closed?
+        files_to_reopen << file unless file.closed? || !file.autoclose?
       end
 
       Process.daemon(true, true)
