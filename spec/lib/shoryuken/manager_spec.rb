@@ -198,17 +198,136 @@ RSpec.describe Shoryuken::Manager do
     end
   end
 
-  describe '#dispatch_single_messages' do
+  describe 'dispatching single messages' do
     let(:concurrency) { 3 }
+    let(:messages) { [build_message('m1'), build_message('m2'), build_message('m3')] }
+    let(:sqs_queue) { double(Shoryuken::Queue, fifo?: false) }
 
-    it 'assings messages from batch one by one' do
-      q = polling_strategy.next_queue
-      messages = [1, 2, 3]
-      expect(fetcher).to receive(:fetch).with(q, concurrency).and_return(messages)
-      expect_any_instance_of(described_class).to receive(:assign).with(q.name, 1)
-      expect_any_instance_of(described_class).to receive(:assign).with(q.name, 2)
-      expect_any_instance_of(described_class).to receive(:assign).with(q.name, 3)
-      subject.send(:dispatch_single_messages, q)
+    before do
+      allow(fetcher).to receive(:fetch).and_return(messages)
+      allow(Shoryuken::Client).to receive(:queues).with(queue).and_return(sqs_queue)
+      allow(Shoryuken::Processor).to receive(:process)
+    end
+
+    def released_receipt_handles
+      handles = []
+      expect(client).to have_received(:change_message_visibility_batch).once do |args|
+        handles.concat(args[:entries].map { |entry| entry[:receipt_handle] })
+      end
+      handles
+    end
+
+    it 'assigns each message of a receive to a worker and releases none' do
+      # one dispatch of 3 messages, then stop the dispatch loop
+      allow(subject).to receive(:running?).and_return(true, true, true, true, true, false)
+
+      subject.start
+
+      expect(fetcher).to have_received(:fetch).with(queue_config_of(queue), concurrency).once
+      messages.each { |message| expect(Shoryuken::Processor).to have_received(:process).with(queue, message).once }
+      expect(client).not_to have_received(:change_message_visibility_batch)
+    end
+
+    it 'releases every message with one request when the manager stops during the receive' do
+      allow(subject).to receive(:running?).and_return(true, true, false)
+
+      subject.start
+
+      expect(released_receipt_handles).to eq(%w[m1 m2 m3])
+      expect(Shoryuken::Processor).not_to have_received(:process)
+    end
+
+    it 'does not raise or fail the manager when the release fails' do
+      allow(subject).to receive(:running?).and_return(true, true, false)
+      allow(client).to receive(:change_message_visibility_batch).and_raise('change visibility failed')
+      allow(Shoryuken.logger).to receive(:error)
+
+      expect { subject.start }.not_to raise_error
+
+      expect(Shoryuken.logger).to have_received(:error).once
+      expect(subject.failed?).to be(false)
+    end
+
+    context 'when the executor rejects some worker posts' do
+      # Runs the dispatch, rejects the posts of the first and the third message
+      let(:executor) do
+        double('executor', running?: true).tap do |rejecting_executor|
+          posts = 0
+          allow(rejecting_executor).to receive(:post) do |&block|
+            posts += 1
+            raise Concurrent::RejectedExecutionError if [2, 4].include?(posts)
+
+            block.call
+          end
+        end
+      end
+
+      it 'releases only the rejected messages, with one request' do
+        allow(subject).to receive(:running?).and_return(true, true, true, true, true, false)
+
+        subject.start
+
+        expect(released_receipt_handles).to eq(%w[m1 m3])
+        expect(Shoryuken::Processor).to have_received(:process).with(queue, messages[1]).once
+        expect(subject.busy).to eq(0)
+      end
+    end
+
+    context 'when a worker post raises an unexpected error' do
+      # Runs the dispatch, rejects the posts of the first two messages, raises for the third
+      let(:executor) do
+        double('executor', running?: true).tap do |failing_executor|
+          posts = 0
+          allow(failing_executor).to receive(:post) do |&block|
+            posts += 1
+            raise Concurrent::RejectedExecutionError if [2, 3].include?(posts)
+            raise ThreadError, "can't create Thread" if posts == 4
+
+            block.call
+          end
+        end
+      end
+
+      it 'still releases the messages it collected before the error' do
+        allow(subject).to receive(:running?).and_return(true, true, true, true, true, false)
+        allow(Shoryuken.logger).to receive(:error)
+
+        subject.start
+
+        expect(released_receipt_handles).to eq(%w[m1 m2])
+        expect(subject.failed?).to be(true)
+      end
+    end
+  end
+
+  describe 'dispatching a batch' do
+    let(:messages) { [build_message('m1'), build_message('m2')] }
+
+    before do
+      TestWorker.get_shoryuken_options['batch'] = true
+      allow(fetcher).to receive(:fetch).and_return(messages)
+      allow(Shoryuken::Processor).to receive(:process)
+    end
+
+    it 'releases every message of the batch with one request when the manager stops during the receive' do
+      allow(subject).to receive(:running?).and_return(true, true, false)
+
+      subject.start
+
+      expect(client).to have_received(:change_message_visibility_batch).once do |args|
+        expect(args[:entries].map { |entry| entry[:receipt_handle] }).to eq(%w[m1 m2])
+      end
+      expect(Shoryuken::Processor).not_to have_received(:process)
+    end
+
+    it 'does not release an empty receive' do
+      allow(subject).to receive(:running?).and_return(true, true, false)
+      allow(fetcher).to receive(:fetch).and_return([])
+
+      subject.start
+
+      expect(fetcher).to have_received(:fetch)
+      expect(client).not_to have_received(:change_message_visibility_batch)
     end
   end
 
@@ -415,20 +534,11 @@ RSpec.describe Shoryuken::Manager do
 
   describe '#assign' do
     let(:sqs_msg) { build_message('m1') }
-    let(:other_msg) { build_message('m2') }
     let(:sqs_queue) { double(Shoryuken::Queue, fifo?: false) }
 
     before do
       allow(Shoryuken::Client).to receive(:queues).with(queue).and_return(sqs_queue)
       allow(Shoryuken::Processor).to receive(:process)
-    end
-
-    def released_entries(queue_url = 'queue-url')
-      entries = []
-      expect(client).to have_received(:change_message_visibility_batch).with(hash_including(queue_url: queue_url)) do |args|
-        entries.concat(args[:entries])
-      end
-      entries
     end
 
     it 'runs completion exactly once on success' do
@@ -453,24 +563,6 @@ RSpec.describe Shoryuken::Manager do
       subject.send(:assign, queue, sqs_msg)
 
       expect(client).not_to have_received(:change_message_visibility_batch)
-    end
-
-    context 'when the manager is not running' do
-      before { allow(subject).to receive(:running?).and_return(false) }
-
-      it 'releases the message by setting its visibility timeout to 0' do
-        expect(subject.send(:assign, queue, sqs_msg)).to be_nil
-
-        expect(released_entries).to eq([{ id: '0', receipt_handle: 'm1', visibility_timeout: 0 }])
-        expect(Shoryuken::Processor).not_to have_received(:process)
-      end
-
-      it 'releases every message of a batch with one request' do
-        subject.send(:assign, queue, [sqs_msg, other_msg])
-
-        expect(client).to have_received(:change_message_visibility_batch).once
-        expect(released_entries.map { |entry| entry[:receipt_handle] }).to eq(%w[m1 m2])
-      end
     end
 
     it 'removes the message from the in-flight list once when completion raises' do
@@ -511,21 +603,6 @@ RSpec.describe Shoryuken::Manager do
         expect(polling_strategy).not_to receive(:message_processed)
 
         subject.send(:assign, queue, sqs_msg)
-
-        expect(subject.send(:busy)).to eq(0)
-      end
-
-      it 'releases the message by setting its visibility timeout to 0' do
-        subject.send(:assign, queue, sqs_msg)
-
-        expect(released_entries).to eq([{ id: '0', receipt_handle: 'm1', visibility_timeout: 0 }])
-      end
-
-      it 'does not raise when the release fails' do
-        allow(client).to receive(:change_message_visibility_batch).and_raise('change visibility failed')
-        allow(Shoryuken.logger).to receive(:error)
-
-        expect { subject.send(:assign, queue, sqs_msg) }.not_to raise_error
 
         expect(subject.send(:busy)).to eq(0)
       end
@@ -659,7 +736,7 @@ RSpec.describe Shoryuken::Manager do
 
         subject.start
 
-        expect(subject).to have_received(:release).with(sqs_msg)
+        expect(subject).to have_received(:release).with([sqs_msg])
         expect(subject.in_flight_messages).to eq([])
       end
     end

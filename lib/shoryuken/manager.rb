@@ -286,12 +286,9 @@ module Shoryuken
     #
     # @param queue_name [String] the queue name
     # @param sqs_msg [Aws::SQS::Types::Message, Array<Aws::SQS::Types::Message>] the message or batch
-    # @return [void]
+    # @return [Boolean] true when a worker got the message, false when it did not start and the caller must release it
     def assign(queue_name, sqs_msg)
-      unless running?
-        release(sqs_msg)
-        return
-      end
+      return false unless running?
 
       logger.debug { "Assigning #{sqs_msg.message_id}" }
 
@@ -324,6 +321,8 @@ module Shoryuken
         # launcher_executor may not guard its threads against it
         nil
       end
+
+      true
     rescue Concurrent::RejectedExecutionError
       # The executor was shut down (or a bounded custom launcher_executor is
       # saturated) between the running? check above and the post. The posted
@@ -334,8 +333,7 @@ module Shoryuken
       # FIFO message_processed callback - remove it directly instead.
       @in_flight_mutex.synchronize { @in_flight.delete(sqs_msg) }
       fire_utilization_update_event
-      release(sqs_msg)
-      nil
+      false
     end
 
     # Dispatches a batch of messages from a queue
@@ -345,17 +343,24 @@ module Shoryuken
     def dispatch_batch(queue)
       batch = @fetcher.fetch(queue, BATCH_LIMIT)
       @polling_strategy.messages_found(queue.name, batch.size)
-      assign(queue.name, patch_batch!(batch)) if batch.any?
+      return if batch.empty?
+
+      release(batch) unless assign(queue.name, patch_batch!(batch))
     end
 
-    # Dispatches individual messages from a queue
+    # Dispatches individual messages from a queue. The messages no worker got are released together, so a stopping
+    # manager sends one release request per receive, not one per message
     #
     # @param queue [Shoryuken::Polling::QueueConfiguration] the queue configuration
     # @return [void]
     def dispatch_single_messages(queue)
       messages = @fetcher.fetch(queue, ready)
       @polling_strategy.messages_found(queue.name, messages.size)
-      messages.each { |message| assign(queue.name, message) }
+
+      unassigned = nil
+      messages.each { |message| (unassigned ||= []) << message unless assign(queue.name, message) }
+    ensure
+      release(unassigned) if unassigned
     end
 
     # Checks if a queue uses batch message processing
