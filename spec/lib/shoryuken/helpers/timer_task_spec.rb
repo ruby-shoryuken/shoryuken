@@ -333,6 +333,40 @@ RSpec.describe Shoryuken::Helpers::TimerTask do
       timer.kill
     end
 
+    it 'starts one timer thread when a second execute runs between the running check and its set' do
+      timer = described_class.new(execution_interval: 0.1) {}
+      source = described_class.instance_method(:execute).source_location.first
+      set_line = File.readlines(source).index { |line| line.strip == '@running = true' } + 1
+      release = Queue.new
+      parked = false
+
+      # Park the first caller after it passed `return self if @running || @killed`, before it sets @running
+      trace = TracePoint.new(:line) do |tp|
+        next if parked || tp.path != source || tp.lineno != set_line
+
+        parked = true
+        release.pop
+      end
+
+      threads_before = Thread.list
+      trace.enable
+      begin
+        first = Thread.new { timer.execute }
+        Thread.pass until first.stop?
+        expect(parked).to be(true)
+        second = Thread.new { timer.execute }
+        # Without the lock the second caller also passes the check and starts its own timer thread
+        Thread.pass until second.stop?
+      ensure
+        release << true
+        trace.disable
+      end
+      [first, second].each(&:join)
+
+      expect((Thread.list - threads_before).size).to eq(1)
+      timer.kill
+    end
+
     it 'handles concurrent kill calls safely' do
       timer = described_class.new(execution_interval: 0.1) {}
       timer.execute

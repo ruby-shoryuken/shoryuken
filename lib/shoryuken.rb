@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'aws-sdk-sqs'
+require 'erb'
 require 'json'
 require 'logger'
 require 'time'
@@ -54,6 +55,7 @@ module Shoryuken
     :launcher_executor,
     :launcher_executor=,
     :polling_strategy,
+    :resolve_polling_strategy,
     :start_callback,
     :start_callback=,
     :stop_callback,
@@ -97,6 +99,10 @@ end
 
 if Shoryuken.active_job?
   require 'active_job/extensions'
-  require 'active_job/queue_adapters/shoryuken_adapter'
-  require 'active_job/queue_adapters/shoryuken_concurrent_send_adapter'
+  # Autoloaded: the adapter files require 'shoryuken', so requiring them here is circular when they load first
+  ActiveJob::QueueAdapters.autoload(:ShoryukenAdapter, 'active_job/queue_adapters/shoryuken_adapter')
+  ActiveJob::QueueAdapters.autoload(
+    :ShoryukenConcurrentSendAdapter,
+    'active_job/queue_adapters/shoryuken_concurrent_send_adapter'
+  )
 end
