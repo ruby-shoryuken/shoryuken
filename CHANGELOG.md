@@ -1,5 +1,16 @@
 ## [Unreleased]
 
+- Breaking: Shoryuken no longer depends on `concurrent-ruby` and no longer requires it
+  - Code that uses concurrent-ruby without depending on it itself must add `gem 'concurrent-ruby'` and
+    `require 'concurrent'`
+  - The default `launcher_executor` is `Shoryuken::Helpers::ThreadPool` instead of `Concurrent::CachedThreadPool`
+  - `ShoryukenConcurrentSendAdapter#enqueue` returns a `Shoryuken::Helpers::Future` (`wait`, `value`, `reason`,
+    `resolved?`, `fulfilled?`, `rejected?`) instead of a `Concurrent::Promises::Future`; its sends run on a thread
+    pool of the adapter instead of `Concurrent.global_io_executor`
+  - A custom `launcher_executor` signals a rejected `post` with `Shoryuken::Errors::RejectedExecutionError`;
+    `Concurrent::RejectedExecutionError` still counts when concurrent-ruby is loaded
+  - `shoryuken start` no longer sends concurrent-ruby's log (`Concurrent.global_logger`) to the Shoryuken logger
+
 - Fix: daemon mode checks the merged options (config file and CLI) and reports startup errors before it forks
   - `daemon: true` in the config file without a `logfile` makes `shoryuken check` fail and `shoryuken start` exit 1;
     `start` exited 0 and the daemon crashed with a `TypeError`
@@ -160,11 +171,6 @@
   - The retry or resume was sent without the custom attributes, and on a FIFO queue in the default `ShoryukenMessage`
     group, so per-group ordering was lost
   - The `message_deduplication_id` is not kept: a FIFO retry still gets a new one
-
-- Enhancement: Require `concurrent-ruby` `>= 1.3.7`, which fixes GHSA-h8w8-99g7-qmvj (CVE-2026-54904),
-  GHSA-wv3x-4vxv-whpp (CVE-2026-54905) and GHSA-6wx8-w4f5-wwcr (CVE-2026-54906)
-  - Hardening only: Shoryuken does not use the affected `AtomicReference`, `ReadWriteLock` and
-    `ReentrantReadWriteLock`
 
 - Breaking: Remove support for Rails 7.2
   - Rails 7.2 reached end-of-life (August 2026) and gets no fix for GHSA-8474-xrp6-wh69 (Active Support
