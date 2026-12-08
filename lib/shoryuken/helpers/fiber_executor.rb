@@ -8,6 +8,21 @@ module Shoryuken
     #
     # The `async` gem is an optional dependency: it is required only when an instance is built.
     class FiberExecutor
+      # Thread variable set on the reactor thread of a killed executor
+      KILLED_KEY = :shoryuken_fiber_executor_killed
+
+      private_constant :KILLED_KEY
+
+      class << self
+        # Checks if the current thread is the reactor thread of a killed executor. Killing the reactor cancels each task
+        # with `Async::Cancel`, which the task sees as an error raised by its job; this tells the two apart
+        #
+        # @return [Boolean] true on the reactor thread of a killed executor
+        def killed?
+          Thread.current.thread_variable_get(KILLED_KEY) == true
+        end
+      end
+
       # Builds the executor. The reactor thread starts on the first post
       #
       # @param limit [Integer] the maximum number of blocks that run at once
@@ -67,7 +82,11 @@ module Shoryuken
       #
       # @return [void]
       def kill
-        @mutex.synchronize { @thread }&.kill
+        thread = @mutex.synchronize { @thread }
+        return if thread.nil?
+
+        thread.thread_variable_set(KILLED_KEY, true)
+        thread.kill
       end
 
       private

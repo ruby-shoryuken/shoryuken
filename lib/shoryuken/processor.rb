@@ -54,7 +54,9 @@ module Shoryuken
         worker_perform.call
       end
     rescue Exception => e
-      Array(Shoryuken.exception_handlers).each { |handler| handler.call(e, queue, sqs_msg) }
+      unless Helpers::FiberExecutor.killed?
+        Array(Shoryuken.exception_handlers).each { |handler| handler.call(e, queue, sqs_msg) }
+      end
 
       raise
     ensure

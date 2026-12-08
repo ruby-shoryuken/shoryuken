@@ -305,14 +305,15 @@ module Shoryuken
       # and silently breaking the concurrency limit
       @processor_executor.post do
         original_priority = Thread.current.priority
-        # Thread#kill runs only the ensure, so the flag stays unset for a killed worker
+        # Thread#kill runs only the ensure, so the flag stays unset for a killed worker. A killed fiber executor cancels
+        # its tasks with an exception instead
         finished = false
         begin
           Thread.current.priority = Shoryuken.thread_priority
           Processor.process(queue_name, sqs_msg)
           finished = true
         rescue Exception
-          finished = true
+          finished = !Helpers::FiberExecutor.killed?
           raise
         ensure
           Thread.current.priority = original_priority

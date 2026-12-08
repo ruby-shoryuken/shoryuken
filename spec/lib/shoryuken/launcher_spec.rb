@@ -693,6 +693,22 @@ RSpec.describe Shoryuken::Launcher do
         subject.stop!
       end
 
+      it 'kills the launcher executor still busy at the deadline and releases the killed workers\' messages' do
+        messages = [double(Shoryuken::Message)]
+        allow(first_group_manager).to receive_messages(busy: 1, in_flight_messages: messages)
+        subject
+        executor.post { sleep(5) }
+        allow(executor).to receive(:kill).and_wrap_original do |original|
+          allow(first_group_manager).to receive_messages(in_flight_messages: [], killed_messages: messages)
+          original.call
+        end
+
+        subject.stop!
+
+        expect(executor).to have_received(:kill)
+        expect(first_group_manager).to have_received(:release).with(messages)
+      end
+
       it 'ends stop! within the timeout when a fiber worker and the launcher executor are both still busy' do
         subject
         fiber_executors[0].last.post { sleep(5) }

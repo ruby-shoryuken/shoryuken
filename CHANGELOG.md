@@ -5,6 +5,8 @@
   - The default stays `executor: thread`
   - The `async` gem is optional: it is required only in fiber mode, and building the launcher without it raises
     `Shoryuken::Errors::InvalidConfigurationError`
+  - A job still running when the shutdown `timeout` ends is killed as in thread mode: its message is released and no
+    exception handler is called
 
 - Fix: daemon mode checks the merged options (config file and CLI) and reports startup errors before it forks
   - `daemon: true` in the config file without a `logfile` makes `shoryuken check` fail and `shoryuken start` exit 1;

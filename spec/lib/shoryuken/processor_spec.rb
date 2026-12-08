@@ -162,6 +162,27 @@ RSpec.describe Shoryuken::Processor do
       end
     end
 
+    context 'when the worker raises' do
+      let(:handled) { [] }
+
+      before do
+        allow_any_instance_of(TestWorker).to receive(:perform).and_raise('failed')
+        Shoryuken.exception_handlers = [->(error, _queue, _sqs_msg) { handled << error.message }]
+      end
+
+      it 'passes the error to the exception handlers and raises it' do
+        expect { subject.process }.to raise_error('failed')
+        expect(handled).to eq(['failed'])
+      end
+
+      it 'raises the error without the exception handlers when a killed fiber executor cancels the job' do
+        allow(Shoryuken::Helpers::FiberExecutor).to receive(:killed?).and_return(true)
+
+        expect { subject.process }.to raise_error('failed')
+        expect(handled).to be_empty
+      end
+    end
+
     it 'does not warn when the worker leaves no Fiber scheduler set' do
       allow_any_instance_of(TestWorker).to receive(:perform)
       allow(sqs_queue).to receive(:delete_messages)

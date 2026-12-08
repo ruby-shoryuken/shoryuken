@@ -88,6 +88,45 @@ RSpec.describe Shoryuken::Helpers::FiberExecutor do
     end
   end
 
+  describe '#kill' do
+    it 'does nothing when nothing was posted' do
+      executor.shutdown
+
+      expect { executor.kill }.not_to raise_error
+    end
+  end
+
+  describe '.killed?' do
+    it 'is false outside a killed executor' do
+      expect(described_class.killed?).to be(false)
+    end
+
+    it 'is false in a task that finishes' do
+      flags = ::Queue.new
+      executor.post { flags << described_class.killed? }
+      executor.shutdown
+      executor.wait_for_termination(5)
+
+      expect(flags.pop(timeout: 5)).to be(false)
+    end
+
+    it 'is true in a task cancelled by #kill' do
+      flags = ::Queue.new
+      started = ::Queue.new
+      executor.post do
+        started << true
+        sleep(5)
+      ensure
+        flags << described_class.killed?
+      end
+      started.pop(timeout: 5)
+      executor.shutdown
+      executor.kill
+
+      expect(flags.pop(timeout: 5)).to be(true)
+    end
+  end
+
   describe '#running?' do
     it 'is false once shut down' do
       expect { executor.shutdown }.to change(executor, :running?).from(true).to(false)

@@ -575,6 +575,23 @@ RSpec.describe Shoryuken::Manager do
         expect(released_entries).to eq([{ id: '0', receipt_handle: 'm1', visibility_timeout: 0 }])
         expect(Shoryuken::Processor).not_to have_received(:process)
       end
+
+      it 'holds the message of a task cancelled by a kill of the processor executor' do
+        started = ::Queue.new
+        allow(Shoryuken::Processor).to receive(:process) do
+          started << true
+          sleep(5)
+        end
+
+        subject.start
+        started.pop(timeout: 5)
+        processor_executor.shutdown
+        processor_executor.kill
+        processor_executor.wait_for_termination(5)
+
+        expect(subject.killed_messages).to eq([sqs_msg])
+        expect(subject.in_flight_messages).to eq([])
+      end
     end
   end
 
