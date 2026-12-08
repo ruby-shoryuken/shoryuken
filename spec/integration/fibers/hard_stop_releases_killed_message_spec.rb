@@ -36,6 +36,7 @@ Shoryuken.register_worker(queue_name, BusyFiberWorker)
 
 queue_url = Shoryuken::Client.sqs.get_queue_url(queue_name: queue_name).queue_url
 
+# Run by hand: the spec needs stop! while the job still runs, which poll_queues_until does not do
 launcher = Shoryuken::Launcher.new
 launcher.start
 
