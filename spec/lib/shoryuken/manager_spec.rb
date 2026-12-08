@@ -649,7 +649,8 @@ RSpec.describe Shoryuken::Manager do
         subject.start
 
         expect(busy_counts).to eq([0, 1, 0])
-        expect(released_entries).to eq([{ id: '0', receipt_handle: 'm1', visibility_timeout: 0 }])
+        expect(client).to have_received(:change_message_visibility_batch)
+          .with(hash_including(entries: [{ id: '0', receipt_handle: 'm1', visibility_timeout: 0 }]))
         expect(Shoryuken::Processor).not_to have_received(:process)
       end
 
