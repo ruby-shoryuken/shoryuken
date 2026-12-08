@@ -109,6 +109,8 @@ RSpec.configure do |config|
     Shoryuken.options[:logfile]     = nil
     Shoryuken.options[:queues]      = nil
     Shoryuken.options[:groups]      = nil
+    Shoryuken.options[:require]     = nil
+    Shoryuken.options[:pidfile]     = nil
 
     Shoryuken.options[:polling_strategy] = nil
 
