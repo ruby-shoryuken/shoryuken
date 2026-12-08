@@ -5,11 +5,19 @@ on:
 permissions:
   contents: read
 jobs:
+  # Docs-only changes skip the jobs below; CI Success still reports success
+  changes:
+    uses: ./.github/workflows/ci_changes.yml
+
   specs:
     name: Specs
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     strategy:
       matrix:
-        ruby: ['3.3', '3.4', '4.0']
+        ruby: ['3.3', '3.4', '4.0', '4.1.0-preview1']
+    # Ruby previews are informational and must not block merging
+    continue-on-error: ${{ contains(matrix.ruby, 'preview') }}
     runs-on: ubuntu-latest
     # Unit specs finish in under a minute; fail fast instead of letting a
     # wedged runner occupy the job slot for the 6-hour default
@@ -18,7 +26,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: ruby/setup-ruby@7f797815d8adceb1c412e7abefdd1ab4abc47a5f # v1.335.0
+      - uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4 # v1.346.0
         with:
           ruby-version: ${{ matrix.ruby }}
           bundler-cache: true
@@ -49,9 +57,12 @@ jobs:
 
   integrations:
     name: Integrations
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     strategy:
       matrix:
-        ruby: ['3.3', '3.4', '4.0']
+        ruby: ['3.3', '3.4', '4.0', '4.1.0-preview1']
+    continue-on-error: ${{ contains(matrix.ruby, 'preview') }}
     runs-on: ubuntu-latest
     # Integration specs normally take ~4 minutes
     timeout-minutes: 15
@@ -71,7 +82,7 @@ jobs:
           done
           '
 
-      - uses: ruby/setup-ruby@7f797815d8adceb1c412e7abefdd1ab4abc47a5f # v1.335.0
+      - uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4 # v1.346.0
         with:
           ruby-version: ${{ matrix.ruby }}
           bundler-cache: true
@@ -85,13 +96,16 @@ jobs:
     timeout-minutes: 5
     if: always()
     needs:
+      - changes
       - specs
       - integrations
     steps:
+      # Skipped jobs are fine only when the change is docs-only
       - name: Check all jobs passed
         if: |
+          needs.changes.result != 'success' ||
           contains(needs.*.result, 'failure') ||
           contains(needs.*.result, 'cancelled') ||
-          contains(needs.*.result, 'skipped')
+          (needs.changes.outputs.code != 'false' && contains(needs.*.result, 'skipped'))
         run: exit 1
       - run: echo "All CI checks passed!"

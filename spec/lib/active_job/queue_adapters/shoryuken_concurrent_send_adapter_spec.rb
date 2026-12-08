@@ -20,6 +20,11 @@ RSpec.describe ActiveJob::QueueAdapters::ShoryukenConcurrentSendAdapter do
 
   subject { described_class.new(success_handler, error_handler) }
 
+  it 'is an AbstractAdapter without Rails' do
+    expect(defined?(Rails)).to be_nil
+    expect(described_class < ActiveJob::QueueAdapters::AbstractAdapter).to be(true)
+  end
+
   context 'when success' do
     it 'calls success_handler' do
       response = true
@@ -38,6 +43,16 @@ RSpec.describe ActiveJob::QueueAdapters::ShoryukenConcurrentSendAdapter do
       expect(error_handler).to receive(:call).with(response, job, options).and_call_original
 
       subject.enqueue(job, options)
+    end
+  end
+
+  describe '#enqueue_at' do
+    it 'calls error_handler when the queue lookup fails for a timestamp in the past' do
+      error = Aws::SQS::Errors::QueueDoesNotExist.new(nil, 'The specified queue does not exist.')
+      allow(Shoryuken::Client).to receive(:queues).with(job.queue_name).and_raise(error)
+      expect(error_handler).to receive(:call).with(error, job, { delay_seconds: 0 })
+
+      expect { subject.enqueue_at(job, Time.current.to_f - 30) }.not_to raise_error
     end
   end
 

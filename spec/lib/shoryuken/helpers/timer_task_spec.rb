@@ -21,13 +21,20 @@ RSpec.describe Shoryuken::Helpers::TimerTask do
     end
 
     it 'requires a positive execution_interval' do
-      expect { described_class.new(execution_interval: 0) {} }.to raise_error(ArgumentError, 'execution_interval must be positive')
-      expect { described_class.new(execution_interval: -1) {} }.to raise_error(ArgumentError, 'execution_interval must be positive')
+      message = 'execution_interval must be positive'
+      expect { described_class.new(execution_interval: 0) {} }.to raise_error(ArgumentError, message)
+      expect { described_class.new(execution_interval: -1) {} }.to raise_error(ArgumentError, message)
     end
 
     it 'accepts string numbers as execution_interval' do
-      timer = described_class.new(execution_interval: '5.5') {}
-      expect(timer.instance_variable_get(:@execution_interval)).to eq(5.5)
+      first_run = nil
+      timer = described_class.new(execution_interval: '0.1') { first_run ||= Time.now }
+      started = Time.now
+      timer.execute
+      sleep(0.2)
+      timer.kill
+
+      expect(first_run - started).to be_between(0.1, 0.15)
     end
 
     it 'raises ArgumentError for non-numeric execution_interval' do
@@ -36,10 +43,15 @@ RSpec.describe Shoryuken::Helpers::TimerTask do
       expect { described_class.new(execution_interval: {}) {} }.to raise_error(TypeError)
     end
 
-    it 'stores the task block in @task instance variable' do
-      task_proc = proc { puts 'test' }
-      timer = described_class.new(execution_interval: 1, &task_proc)
-      expect(timer.instance_variable_get(:@task)).to eq(task_proc)
+    it 'runs the task passed as a proc' do
+      calls = []
+      task_proc = proc { calls << :called }
+      timer = described_class.new(execution_interval: 0.01, &task_proc)
+      timer.execute
+      sleep(0.05)
+      timer.kill
+
+      expect(calls).to include(:called)
     end
 
     it 'stores the execution interval' do
@@ -47,11 +59,20 @@ RSpec.describe Shoryuken::Helpers::TimerTask do
       expect(timer.instance_variable_get(:@execution_interval)).to eq(5)
     end
 
-    it 'initializes state variables correctly' do
-      timer = described_class.new(execution_interval: 1) {}
-      expect(timer.instance_variable_get(:@running)).to be false
-      expect(timer.instance_variable_get(:@killed)).to be false
-      expect(timer.instance_variable_get(:@thread)).to be_nil
+    it 'does not start until executed' do
+      task_called = false
+      threads_before = Thread.list
+      timer = described_class.new(execution_interval: 0.01) { task_called = true }
+      sleep(0.05)
+
+      expect(Thread.list - threads_before).to be_empty
+      expect(task_called).to be false
+
+      timer.execute
+      sleep(0.05)
+
+      expect(timer.kill).to be true
+      expect(task_called).to be true
     end
   end
 
@@ -62,33 +83,49 @@ RSpec.describe Shoryuken::Helpers::TimerTask do
       timer_task.kill
     end
 
-    it 'sets @running to true when executed' do
+    it 'marks the timer as running so a second execute starts no thread' do
       timer_task.execute
-      expect(timer_task.instance_variable_get(:@running)).to be true
+      threads_before = Thread.list
+      timer_task.execute
+
+      expect(Thread.list - threads_before).to be_empty
       timer_task.kill
     end
 
-    it 'creates a new thread' do
-      timer_task.execute
-      thread = timer_task.instance_variable_get(:@thread)
-      expect(thread).to be_a(Thread)
-      timer_task.kill
+    it 'runs the task in a new thread' do
+      task_threads = []
+      timer = described_class.new(execution_interval: 0.01) { task_threads << Thread.current }
+      timer.execute
+      sleep(0.05)
+      timer.kill
+
+      expect(task_threads).not_to be_empty
+      expect(task_threads).not_to include(Thread.current)
     end
 
     it 'does not start multiple times' do
-      timer_task.execute
-      first_thread = timer_task.instance_variable_get(:@thread)
-      timer_task.execute
-      second_thread = timer_task.instance_variable_get(:@thread)
-      expect(first_thread).to eq(second_thread)
-      timer_task.kill
+      task_threads = []
+      timer = described_class.new(execution_interval: 0.01) { task_threads << Thread.current }
+      timer.execute
+      timer.execute
+      sleep(0.05)
+      timer.kill
+
+      expect(task_threads.uniq.size).to eq(1)
     end
 
     it 'does not execute if already killed' do
-      timer_task.instance_variable_set(:@killed, true)
-      result = timer_task.execute
-      expect(result).to eq(timer_task)
-      expect(timer_task.instance_variable_get(:@thread)).to be_nil
+      task_called = false
+      timer = described_class.new(execution_interval: 0.01) { task_called = true }
+      timer.kill
+      threads_before = Thread.list
+      result = timer.execute
+      new_threads = Thread.list - threads_before
+      sleep(0.05)
+
+      expect(result).to eq(timer)
+      expect(new_threads).to be_empty
+      expect(task_called).to be false
     end
   end
 
@@ -104,22 +141,41 @@ RSpec.describe Shoryuken::Helpers::TimerTask do
       expect(timer_task.kill).to be false
     end
 
-    it 'sets @killed to true' do
-      timer_task.execute
-      timer_task.kill
-      expect(timer_task.instance_variable_get(:@killed)).to be true
+    it 'prevents a later execute from restarting the task' do
+      task_called = false
+      timer = described_class.new(execution_interval: 0.01) { task_called = true }
+      timer.execute
+      timer.kill
+      task_called = false
+      threads_before = Thread.list
+      timer.execute
+      sleep(0.05)
+
+      expect(Thread.list - threads_before).to be_empty
+      expect(task_called).to be false
     end
 
-    it 'sets @running to false' do
-      timer_task.execute
-      timer_task.kill
-      expect(timer_task.instance_variable_get(:@running)).to be false
+    it 'stops the timer thread while it waits for the next run' do
+      threads_before = Thread.list
+      timer = described_class.new(execution_interval: 10) {}
+      timer.execute
+      timer_threads = Thread.list - threads_before
+      Thread.pass until timer_threads.first.status == 'sleep' || !timer_threads.first.alive?
+      timer.kill
+
+      expect(timer_threads.size).to eq(1)
+      expect(timer_threads.first.join(1)).to eq(timer_threads.first)
     end
 
     it 'kills the thread if alive' do
-      timer_task.execute
-      thread = timer_task.instance_variable_get(:@thread)
-      timer_task.kill
+      thread = nil
+      timer = described_class.new(execution_interval: 0.01) do
+        thread = Thread.current
+        sleep
+      end
+      timer.execute
+      sleep(0.05)
+      timer.kill
       sleep(0.01) # Give time for thread to be killed
       expect(thread.alive?).to be false
     end
@@ -260,11 +316,12 @@ RSpec.describe Shoryuken::Helpers::TimerTask do
 
       threads.each(&:join)
       # Timer should be stopped after all threads complete
-      expect(timer.instance_variable_get(:@killed)).to be true
+      expect(timer.kill).to be false
     end
 
     it 'handles concurrent execute calls safely' do
       timer = described_class.new(execution_interval: 0.1) {}
+      threads_before = Thread.list
 
       threads = 5.times.map do
         Thread.new { timer.execute }
@@ -272,8 +329,41 @@ RSpec.describe Shoryuken::Helpers::TimerTask do
 
       threads.each(&:join)
 
-      # Should only have one thread created
-      expect(timer.instance_variable_get(:@thread)).to be_a(Thread)
+      expect((Thread.list - threads_before).size).to eq(1)
+      timer.kill
+    end
+
+    it 'starts one timer thread when a second execute runs between the running check and its set' do
+      timer = described_class.new(execution_interval: 0.1) {}
+      source = described_class.instance_method(:execute).source_location.first
+      set_line = File.readlines(source).index { |line| line.strip == '@running = true' } + 1
+      release = Queue.new
+      parked = false
+
+      # Park the first caller after it passed `return self if @running || @killed`, before it sets @running
+      trace = TracePoint.new(:line) do |tp|
+        next if parked || tp.path != source || tp.lineno != set_line
+
+        parked = true
+        release.pop
+      end
+
+      threads_before = Thread.list
+      trace.enable
+      begin
+        first = Thread.new { timer.execute }
+        Thread.pass until first.stop?
+        expect(parked).to be(true)
+        second = Thread.new { timer.execute }
+        # Without the lock the second caller also passes the check and starts its own timer thread
+        Thread.pass until second.stop?
+      ensure
+        release << true
+        trace.disable
+      end
+      [first, second].each(&:join)
+
+      expect((Thread.list - threads_before).size).to eq(1)
       timer.kill
     end
 

@@ -11,6 +11,190 @@
     `Concurrent::RejectedExecutionError` still counts when concurrent-ruby is loaded
   - `shoryuken start` no longer sends concurrent-ruby's log (`Concurrent.global_logger`) to the Shoryuken logger
 
+- Fix: daemon mode checks the merged options (config file and CLI) and reports startup errors before it forks
+  - `daemon: true` in the config file without a `logfile` makes `shoryuken check` fail and `shoryuken start` exit 1;
+    `start` exited 0 and the daemon crashed with a `TypeError`
+  - A `logfile` in the config file with `-d` on the CLI is accepted; it failed with `You should set a logfile if you're
+    going to daemonize`
+  - `start -d` prints `[FAIL] <message> (<error class>)` to stderr and exits 1 in the launching process on an invalid
+    option value and, when there is nothing to require (`-r`), on a missing queue or an unknown `polling_strategy`; it
+    exited 0 and the error went only to the logfile
+
+- Fix: the process removes its pidfile (`-P`, `pidfile:`) when it exits, if the file still holds its pid; a stopped or
+  failed process left a dead pid in it
+
+- Enhancement: `shoryuken start -R` logs a warning when the total concurrency of all groups is larger than the
+  ActiveRecord connection pool, naming both numbers and `max_connections` (`pool` before Rails 8.1)
+  - A new Rails 8.1 app has a pool of 5 and Shoryuken a default concurrency of 25: jobs that waited longer than the
+    checkout timeout (5 s by default) for a free connection failed with `ActiveRecord::ConnectionTimeoutError`, and
+    nothing said why at boot
+  - The check reads the pool size without connecting and loads `ActiveRecord::Base` for it. It is skipped when the
+    pool cannot be read, for example without `config/database.yml`
+
+- Fix: `shoryuken start` traps INT, TERM, USR1, TSTP and TTIN again after it loads the application (Rails or the `-r`
+  files), and logs a warning that names where a replaced handler was defined
+  - A gem or initializer that trapped a signal when it was required replaced Shoryuken's handler: TERM then skipped the
+    shutdown, and in-flight messages waited out their visibility timeout. aws-advanced-ruby-driver-wrapper 1.1.0
+    did this with INT and TERM
+  - An application handler for these signals no longer runs in `shoryuken start`
+
+- Breaking: `shoryuken check`, `shoryuken sqs` and the daemonize check of `shoryuken start` (`-d` without `-L`)
+  print their `[FAIL]` lines to stderr, not stdout
+  - The exit status stays 1. A script that reads the failure from stdout must read stderr
+  - `[FAIL]` lines of `check`, `sqs` and `start` are red when stderr is a terminal, whether or not stdout is one
+
+- Fix: `shoryuken check` rejects a `polling_strategy` passed to `Shoryuken.add_group` in Ruby when it names no
+  strategy, with `[FAIL] groups.<group>.polling_strategy ...` and exit status 1
+  - `check` passed with "Configuration OK"; `start` failed only when it built the managers. `start` now fails
+    before it, and its `[FAIL]` line names the key path
+
+- Breaking: The `aws` section of `config/shoryuken.yml` reaches a process that enqueues without running `shoryuken`
+  (a raw worker's `perform_async`/`perform_in`/`perform_at`, the ActiveJob adapters) and `shoryuken sqs`, not only the
+  `shoryuken -C` process
+  - Such a process that loads no config file and leaves `Shoryuken.options[:aws]` empty now takes the region,
+    endpoint and credentials set in that file over its AWS SDK settings (`AWS_REGION`, `AWS_ENDPOINT_URL_SQS`,
+    `~/.aws/config`), so it can send to another region or endpoint than before. Remove those keys from the file or
+    set `Shoryuken.sqs_client = ...` to keep the old client; a process that raised `Aws::Errors::MissingRegionError`
+    now uses the file
+  - The file is `config/shoryuken.yml` under the Rails root, else under the current directory. When it cannot be
+    read (ERB that needs Rails outside of it, such as `<%= Rails.env %>` in `shoryuken sqs`, invalid YAML, an `aws`
+    value that is not a mapping), it logs a warning and uses the AWS SDK settings, as before
+  - `shoryuken sqs` accepts `-C`/`--config <path>` to read the section from another file; `-e` overrides its
+    `endpoint`. A `-C` file that cannot be read prints one `[FAIL]` line and exits with status 1
+
+- Breaking: `shoryuken check` fails, and `shoryuken start` logs a warning, for a worker of a configured queue whose
+  `perform` cannot be called as `perform(sqs_msg, body)` (batch: `perform(sqs_msgs, bodies)`)
+  - `[FAIL] SigWorker#perform must accept (sqs_msg, body); it takes (name)` for a wrong signature, and
+    `[FAIL] TypoWorker must define perform(sqs_msg, body)` for a missing or non-public `perform`
+  - Such a worker passed `check` and failed on every message, which came back after each visibility timeout
+  - `check` now exits 1 for a worker that defines `perform` through `method_missing`; `start` still boots it
+  - Every worker of a queue is checked, except an abstract base worker (no `perform`, with a subclass) that is not
+    the last one registered for the queue
+  - `DefaultWorkerRegistry#workers` returns every worker class registered for the queue, the last registered one last,
+    not only the last one
+
+- Fix: While every processor of a group is busy, the group receives again once enough processors are free for one
+  receive, not after a fixed 0.1 s sleep
+  - One receive keeps 1 processor busy for a FIFO or batched queue, otherwise the lowest of the concurrency,
+    `max_number_of_messages` and 10; the group waits at most 0.1 s for that many
+  - Short jobs ran at about 10 messages per second per processor
+  - The 0.1 s sleep when no queue is active (all paused by `delay`) stays
+
+- Fix: The instance reader `worker.shoryuken_options_hash` returns the options set on the singleton class of that
+  instance (`worker.singleton_class.shoryuken_options_hash = ...`), as with Rails `class_attribute`
+  - It returned the class options
+
+- Fix: A TERM or INT sent during the graceful stop of a TSTP or USR1 stops the process within `timeout`, plus,
+  when busy workers are killed, up to 1 s and the requests that make their messages visible again
+  - It waited for the graceful stop to end first, which waits for an in-flight long poll (up to `wait_time_seconds`)
+    outside `timeout`
+  - The lifecycle events and `stop_callback` still run once
+
+- Fix: `shoryuken check` and `shoryuken start` reject a `polling_strategy` name, global or in a group, that resolves to
+  no class, before any message is processed
+  - `check` printed "Configuration OK"; `start` failed only when the launcher created the managers
+  - A custom strategy defined in a `-r` file is still accepted: the name is resolved after the workers are required
+  - The global name is checked only with top-level `queues`: only the default group uses it
+  - `Shoryuken::Errors::InvalidPollingStrategyError` is now a subclass of `Shoryuken::Errors::InvalidConfigurationError`
+
+- Change: `shoryuken start` prints an invalid option (`Shoryuken::Errors::InvalidConfigurationError` or a subclass) to
+  stderr as `[FAIL] <message> (<error class>)` and exits 1, without a backtrace
+
+- Breaking: ActiveJob `set(wait:)` and `set(wait_until:)` round a delay up to whole seconds, as a raw worker
+  `perform_in`/`perform_at` does, so a job never runs earlier than asked
+  - A delay of a fraction of a second on a FIFO queue raises `Shoryuken::Errors::FifoDelayNotSupportedError`; it was
+    rounded to 0 and sent
+  - A delay over 900 and up to 901 seconds raises `Shoryuken::Errors::InvalidDelayError`; it was rounded to 900 and
+    sent
+
+- Fix: A shutdown that kills busy workers after `timeout` logs a warning with their count, for example
+  `Killing 2 busy workers after the 8s shutdown timeout`
+  - It logged nothing: a killed job has a `started at` line but no `completed in` or `failed in` line
+
+- Fix: A shutdown that kills workers still busy after `timeout` (TERM, INT, USR1, TSTP or `Launcher#stop!`) makes
+  their messages visible again at once
+  - They stayed in flight until the queue's visibility timeout ran out
+  - A worker that still runs after the kill (masked interrupts, a blocking call) keeps its message in flight, and the
+    shutdown logs a warning; it waits up to 1 second for killed workers to stop
+  - Released messages, killed or never started, are sent in one batch request per queue and 10 messages
+
+- Fix: The default error handler of `ShoryukenConcurrentSendAdapter` logs a failed send with the job class, job id,
+  queue and error, and the job arguments only when the job allows it with ActiveJob `log_arguments`
+  - The arguments are formatted as in the Rails enqueue log line: a GlobalID record is logged as its global id
+  - It logged `job.inspect`, so the job arguments and the SQS message body reached the log even with
+    `self.log_arguments = false`
+
+- Fix: `shoryuken sqs mv` and `shoryuken sqs requeue` print a `[FAIL]` line and exit with 1 when a whole
+  `send_message_batch` request fails (a network error, `AccessDenied`, `BatchEntryIdsNotDistinct`)
+  - Both raised the error with a backtrace and printed no counts
+  - `mv` deletes each accepted batch from the source right after it is sent; it deleted nothing, so a re-run sent the
+    batches before the error to the target again
+  - `mv` makes the messages it did not move (rejected entries and the unsent rest) visible again in the source; they
+    stayed in flight until the source visibility timeout ended
+  - `requeue` names the lines of the dump file it sent and the entries the queue rejected, so a re-run can resume
+    after them
+  - After a failed `delete_message_batch` request `mv` stops sending and names the moved messages it could not delete
+
+- Fix: `perform_async`, `perform_in` and `perform_at` of a raw worker with several queues (an Array, or a lambda that
+  returns several) raise a `Shoryuken::Errors::QueueNotSpecifiedError` that names the worker and its queues and asks
+  for `queue:` when called without `queue:`
+  - It raised `NoMethodError: undefined method 'start_with?' for an instance of Array`
+  - A one-element Array sends to its queue; it raised the same `NoMethodError`
+  - An empty Array raises a `Shoryuken::Errors::QueueNotSpecifiedError` that asks for `queue:`; it raised a
+    `NoMethodError`
+  - `Shoryuken::Worker::InlineExecutor` raises the same `Shoryuken::Errors::QueueNotSpecifiedError`; it ran the job
+    with `queue_name` set to the Array. With a one-element Array it runs the job with `queue_name` set to that queue
+    (`'a'`, was `['a']`)
+
+- Fix: ActiveJob `perform_all_later` delays a job set with `wait` or `wait_until` and splits each batch at 1 MiB in
+  total, not only at 10 messages
+  - A delay was ignored: every job became visible at once
+  - A batch over 1 MiB raised `Aws::SQS::Errors::BatchRequestTooLong` (ElasticMQ: `InvalidAttributeValue`): the
+    batches before it were sent, that batch and the later jobs were not
+  - Delays follow `enqueue_at`: a time in the past is sent with a delay of 0, a delay over 15 minutes raises
+    `Shoryuken::Errors::InvalidDelayError` and a delay on a FIFO queue raises
+    `Shoryuken::Errors::FifoDelayNotSupportedError`, both before any job is sent
+
+- Change: `ShoryukenAdapter` and `ShoryukenConcurrentSendAdapter` inherit from
+  `ActiveJob::QueueAdapters::AbstractAdapter` also when Active Job is used without Rails
+  - They inherited from `Object` there
+
+- Change: A raw worker `perform_at`/`perform_in` sends a time in the past or a negative interval with a delay of 0
+  and raises `Shoryuken::Errors::FifoDelayNotSupportedError` for a delay on a FIFO queue, as the ActiveJob adapter does
+  - Both cases raised `Aws::SQS::Errors::InvalidParameterValue` from SQS
+  - The FIFO check runs before the send; code that rescues `Aws::SQS::Errors::InvalidParameterValue` for it must
+    rescue `Shoryuken::Errors::FifoDelayNotSupportedError` instead
+  - An interval of 0 on a FIFO queue is still sent
+
+- Fix: An ActiveJob `retry_on` retry or an `ActiveJob::Continuable` resume keeps the `message_group_id` and the custom
+  `message_attributes` given with `.set`
+  - The retry or resume was sent without the custom attributes, and on a FIFO queue in the default `ShoryukenMessage`
+    group, so per-group ordering was lost
+  - The `message_deduplication_id` is not kept: a FIFO retry still gets a new one
+
+- Breaking: Remove support for Rails 7.2
+  - Rails 7.2 reached end-of-life (August 2026) and gets no fix for GHSA-8474-xrp6-wh69 (Active Support
+    `safe_constantize` DoS)
+  - Supported Rails versions: 8.0 and 8.1
+  - Users on Rails 7.2 should upgrade or remain on Shoryuken 7.0.x
+
+- Fix: `shoryuken sqs` prints `[FAIL] The specified queue <name> does not exist` when SQS reports a missing queue as
+  `QueueDoesNotExist`, as ElasticMQ does
+  - `purge`, `delete`, `dump`, `requeue` and `mv` printed a backtrace
+
+- Fix: `active_job_queue_name_prefixing` no longer puts ActiveJob's `queue_name_prefix` in front of queues configured
+  as a URL of any scheme, such as the `http://` URLs ElasticMQ and LocalStack return, or an upper-case `HTTPS://`
+  - Only lower-case `https://` URLs and ARNs were skipped, so the prefixed URL pointed to no queue
+
+- Fix: `shoryuken sqs mv` looks up the target queue before it receives from the source
+  - With a missing target, all source messages stayed in flight for the source's visibility timeout
+
+- Fix: Shoryuken loads when `lib/shoryuken.rb` is a symlink to a file elsewhere, as in a Bazel sandbox, which links
+  each file of a gem
+  - `loader.ignore("#{__dir__}/active_job")` named the resolved directory, outside the root `Zeitwerk::Loader.for_gem`
+    takes from the path Shoryuken was loaded by, so the loader managed `lib/active_job`. Loading raised
+    `Zeitwerk::NameError` for `ActiveJob::Extensions`, or a `NameError` when Active Job wasn't loaded
+
 - Fix: `ShoryukenConcurrentSendAdapter` keeps the CurrentAttributes registered with
   `Shoryuken::ActiveJob::CurrentAttributes.persist`
   - The message was built on the executor thread, so every job was sent without them
@@ -65,6 +249,13 @@
 
 - Fix: A missing queue reported by SQS as `QueueDoesNotExist` (the error the current SQS JSON protocol raises) now
   gets the same "queue(s) do not exist" error on startup as `NonExistentQueue`, instead of the raw SQS error
+
+- Fix: `Shoryuken::Client.queues`, a raw worker `perform_async`, `perform_in` and `perform_at`, and ActiveJob
+  `perform_later` and `perform_all_later` raise `Shoryuken::Errors::QueueNotFoundError` for a missing queue reported
+  by SQS as `QueueDoesNotExist`, as for `NonExistentQueue`
+  - They raised the raw `Aws::SQS::Errors::QueueDoesNotExist`, the error of the current SQS JSON protocol and of
+    ElasticMQ, for a queue given by name, URL or ARN
+  - Code that rescued `Aws::SQS::Errors::QueueDoesNotExist` should rescue `Shoryuken::Errors::QueueNotFoundError`
 
 - Breaking: `shoryuken` exits with status 1 on an unknown command, an unknown option or an extra argument
   - Thor printed the error and exited with status 0, for `start`, `version` and the `sqs` subcommands, so scripts and
@@ -148,8 +339,9 @@
     TERM/USR1 handlers exit right after the launcher stops, which killed the background send
   - `Launcher#stop`/`#stop!` now call `wait_for_pending_sends` on every loaded ActiveJob adapter that supports it
     (including adapters set on a single job class) after the executor shutdown
-  - The executor shutdown and the drain together stay within `timeout`; a drain that runs out of time or fails is
-    logged and does not break shutdown
+  - The executor shutdown and the drain together stay within `timeout`, plus, when busy workers are killed, up to
+    1 s and the requests that make their messages visible again; a drain that runs out of time or fails is logged
+    and does not break shutdown
 
 - Breaking: Drop support for Ruby 3.2 (EOL March 2026)
   - Minimum required Ruby version is now 3.3.0
@@ -214,176 +406,155 @@
     `attempts` never exceeds `max_attempts`; the broad rescue is unchanged (the AWS SDK already retries
     throttling/5xx/networking internally) and now carries specs for retry, exhaustion, and the backoff schedule
 
+- Fix: Requiring `active_job/queue_adapters/shoryuken_adapter` or `shoryuken_concurrent_send_adapter` before
+  `shoryuken` no longer raises `NameError: uninitialized constant ActiveJob::QueueAdapters::ShoryukenAdapter`
+  - `require 'shoryuken'` with ActiveJob loaded now autoloads both adapter classes instead of requiring their files
+
 ## [7.0.4] - 2026-09-23
 
 - Fix: `shoryuken sqs dump`/`mv` no longer stop early on real SQS (mensfeld)
-  - `find_all` used short polling and broke on the first empty `receive_message` response. Real
-    (distributed) SQS routinely returns an empty batch while the queue still has messages, so dump/mv
-    quietly processed only a fraction of the queue (invisible on single-node ElasticMQ/LocalStack)
-  - It now long-polls and only stops after several consecutive empty batches, so the queue is actually drained
-  - Because a longer drain can outlast the queue's visibility timeout (dump/mv delete only after `find_all`
-    returns), re-read messages are now deduplicated by message id, so they are not dumped/moved or counted
-    twice, and the newest receipt handle is kept so the deferred delete still succeeds
-  - Deletion stays deferred (a failed dump/mv deletes nothing), so a queue larger than SQS's in-flight limit
-    (~120k standard / ~20k FIFO) drains over multiple runs rather than one - no message is lost
+  - Real (distributed) SQS often returns an empty batch while the queue still has messages, so dump/mv
+    processed only part of the queue. They now long-poll and stop only after several empty batches in a row
+  - Messages received again after the visibility timeout expires are no longer dumped, moved or counted twice
+  - Messages are still deleted only after the dump/mv, so a failed run deletes nothing and a queue larger than
+    the SQS in-flight limit (~120k standard / ~20k FIFO) drains over several runs - no message is lost
 
 - Fix: Graceful stop no longer deadlocks when a manager's dispatch loop never started (mensfeld)
-  - `await_dispatching_in_progress` blocks on a `Queue` that is only closed from inside `dispatch_loop` when it
-    observes the stop flag. If the loop never runs - a graceful stop arriving before the start `Future` is
-    scheduled, or an embedded host whose executor pool is saturated so `manager.start` never runs - the signal
-    was never closed and `Launcher#stop` deadlocked
-  - `stop_new_dispatching` now closes the release signal itself when the loop hasn't started (tracked via a new
-    flag); `Queue#close` is idempotent, so a loop that does start later and closes it again is harmless
+  - `Launcher#stop` deadlocked when the stop arrived before the dispatch loop started, or when an embedded
+    host's executor pool was saturated so `manager.start` never ran
 
 - Feature: `Shoryuken.fifo_message_deduplication` to opt out of content-based dedup id generation for raw sends (mensfeld)
-  - `Queue#add_fifo_attributes!` always set `message_deduplication_id` to a SHA256 of the body when none was
-    given, so two raw sends of an identical body within SQS's 5-minute window (`Worker.perform_async`,
-    `Queue#send_message`/`#send_messages`) were silently deduplicated - the second dropped. ActiveJob got an
-    opt-out in #1017 but the raw path had none
-  - Set `Shoryuken.fifo_message_deduplication = false` to stop auto-generating that id, so identical bodies are
-    no longer silently dropped (provide a `message_deduplication_id` yourself or enable
-    `ContentBasedDeduplication` on the queue)
+  - On FIFO queues, raw sends (`Worker.perform_async`, `Queue#send_message`/`#send_messages`) without a
+    `message_deduplication_id` got a SHA256 of the body as that id, so a second identical body within SQS's
+    5-minute window was silently dropped. ActiveJob got an opt-out in #1017
+  - Set `Shoryuken.fifo_message_deduplication = false` to stop generating that id (provide a
+    `message_deduplication_id` yourself or enable `ContentBasedDeduplication` on the queue)
   - Defaults to `true`, preserving the existing behavior; an explicit `message_deduplication_id` is still honored
 
 - Fix: Harden `ExponentialBackoffRetry` visibility handling (mensfeld)
-  - `next_visibility_timeout` could return a negative value when a job ran past the 12h SQS ceiling (its
-    `max_timeout` goes below zero), and `change_message_visibility` rejects a negative timeout; it now clamps
-    to 0 so the message is retried as soon as possible
-  - `handle_failure` called `change_visibility` unguarded, so a failure there (e.g. an expired receipt handle)
-    escaped the `rescue` in `#call` and masked the original worker error from exception handlers/notifiers; it
-    now rescues, logs, and reports "not retried" so the original error is re-raised and the message falls back
-    to the queue's default visibility timeout
-  - The failure `rescue` in `#call` is now scoped to the single-message `yield` only, so a batch worker's error
-    no longer routes the message Array into `handle_failure` (raising a `NoMethodError` that masked the original)
+  - A job that ran past the 12h SQS ceiling no longer gets a negative visibility timeout, which SQS rejects;
+    it is clamped to 0, so the message is retried as soon as possible
+  - A failed visibility change (e.g. an expired receipt handle) is now logged and no longer masks the original
+    worker error from exception handlers/notifiers; the message falls back to the queue's default visibility timeout
+  - A batch worker's error no longer raises a `NoMethodError` that masked the original error
 
 - Fix: `perform_async` no longer mutates the caller-supplied options hash (mensfeld)
-  - `DefaultExecutor#perform_async` and `InlineExecutor#perform_async` deleted `:queue`, injected
-    `:message_body`, and wrote `shoryuken_class` into the nested `:message_attributes` in place, so a caller
-    reusing one options hash across enqueues had `:queue` stripped after the first call - silently routing later
-    jobs to the worker's default queue
-  - Both now operate on a `dup` and rebuild `:message_attributes` with `merge`, leaving the caller's hash untouched
+  - In `DefaultExecutor` and `InlineExecutor`, a caller reusing one options hash across enqueues had `:queue`
+    stripped after the first call, so later jobs silently went to the worker's default queue
 
 - Fix: `Shoryuken::Client.queues` no longer builds the same queue more than once under concurrency (mensfeld)
-  - The cache used an unsynchronized `@@queues[name] ||= Shoryuken::Queue.new(...)`. Building a queue makes
-    SQS API calls, and that I/O releases the GVL, so concurrent first-access (dispatch, processor-completion
-    and worker threads all call it) built the queue multiple times - redundant API calls, and a corrupt cache
-    on JRuby/TruffleRuby
-  - Access to the cache is now guarded by a mutex
+  - Concurrent first access built the queue several times: redundant SQS API calls, and a corrupt cache on
+    JRuby/TruffleRuby. Access to the cache is now guarded by a mutex
 
 - Fix: Busy-processor counter no longer leaks when the executor rejects a worker post (mensfeld)
-  - `Manager#assign` increments `@busy_processors` before posting the worker `Concurrent::Promise`, but the
-    matching decrement (`processor_done`) runs inside the promise body. When the post is rejected with
-    `Concurrent::RejectedExecutionError` - a hard stop racing the `running?` check, or a saturated bounded custom
-    `launcher_executor` - the body never runs and the counter leaks
-  - With a bounded executor the leak is permanent: `ready` (`@max_processors - busy`) keeps shrinking until
-    dispatch stalls and the group silently stops processing
-  - The increment is now rolled back on `RejectedExecutionError` by decrementing directly (the message was never
-    processed, so the FIFO `message_processed` callback must not run) (#1029)
+  - When the executor rejected a worker with `Concurrent::RejectedExecutionError` (a hard stop racing the
+    `running?` check, or a saturated bounded custom `launcher_executor`), the rejected worker stayed counted as busy
+  - With a bounded executor, dispatch stalled and the group silently stopped processing (#1029)
+
+- Fix: `Queue#send_messages` now logs every entry that failed in a batch send (mensfeld)
+  - SQS reports a failed entry (e.g. throttling, an oversize or malformed entry) in the response instead of
+    raising, and it was dropped with no log, also for jobs enqueued with `ActiveJob.perform_all_later`
+  - Each failure is now logged as an error. The response is still returned unchanged
 
 ## [7.0.3] - 2026-07-10
 
 - Feature: `Shoryuken.active_job_fifo_message_deduplication` to opt out of FIFO dedup id generation (mensfeld)
   - For FIFO queues the ActiveJob adapter derives a content-based `message_deduplication_id` from the
     serialized job minus `job_id`/`enqueued_at` (#457 / #750), so two distinct enqueues of the same job
-    class and arguments within SQS's 5-minute window silently collapse into one - a "skipped message" trap
-  - Set `Shoryuken.active_job_fifo_message_deduplication = false` to stop generating that id, so identical
-    jobs are no longer silently dropped (rely on the queue's content-based deduplication or explicit ids)
+    class and arguments within SQS's 5-minute window silently collapse into one
+  - Set `Shoryuken.active_job_fifo_message_deduplication = false` to stop generating that id (rely on the
+    queue's content-based deduplication or explicit ids)
   - Defaults to `true`, preserving the existing behavior; an explicit `message_deduplication_id` is still honored
 
 - Fix: Polling strategies are now thread-safe, and WeightedRoundRobin unpauses processed queues reliably (mensfeld)
-  - `message_processed` runs on processor-completion threads (for FIFO queues) while `next_queue`/`messages_found`
-    run on the dispatch thread; they mutate the same state with no synchronization, which is benign on MRI (GVL)
-    but corrupts state on JRuby/TruffleRuby. Both `WeightedRoundRobin` and `StrictPriority` now serialize access
-    with a mutex
-  - `WeightedRoundRobin#unpause_queues` only checked the head of the paused list, so a queue marked ready by
-    `message_processed` could stay stuck behind an earlier-paused queue; it now unpauses the first expired entry
-    anywhere in the list
+  - For FIFO queues, processor-completion threads and the dispatch thread changed the strategy state without
+    synchronization: benign on MRI (GVL), but it corrupts state on JRuby/TruffleRuby. Both `WeightedRoundRobin`
+    and `StrictPriority` now guard it with a mutex
+  - `WeightedRoundRobin` no longer leaves a queue marked ready stuck behind an earlier-paused queue
 
 - Fix: `TimerTask#kill` no longer deadlocks on Ruby 3.2 under concurrent callers (mensfeld)
-  - `kill` called `@thread.kill` while holding `@mutex`; the timer loop's `ensure` block calls
-    `@mutex.synchronize` to clear `@running`, so on Ruby 3.2 (where `Thread#kill` yields the GVL
-    to the killed thread for cleanup before returning) both threads waited on each other forever
-  - The thread is now killed after the mutex is released, so the ensure block can always acquire it
 
 - Fix: Stopping the launcher no longer destroys the process-global IO executor (mensfeld)
-  - With no `launcher_executor` configured, `Launcher#executor` fell back to `Concurrent.global_io_executor`,
-    and `Launcher#stop`/`#stop!` call `shutdown` (and `kill`) on it
-  - Shutting down that process-wide pool broke anything else relying on concurrent-ruby's `:io` pool
-    (including Shoryuken's own `ShoryukenConcurrentSendAdapter`) and prevented starting a fresh launcher
-    in the same process
-  - The launcher now owns a dedicated `Concurrent::CachedThreadPool`, so stopping it leaves the global
-    IO executor untouched
+  - With no `launcher_executor` configured, stopping the launcher shut down concurrent-ruby's global `:io`
+    pool. This broke anything else using it (including Shoryuken's own `ShoryukenConcurrentSendAdapter`)
+    and prevented starting a new launcher in the same process
+  - The launcher now owns a dedicated `Concurrent::CachedThreadPool`
 
 - Fix: `Queue#delete_messages` now logs every batch-delete failure and returns a robust boolean (mensfeld)
-  - It used `failed.any? { |f| logger.error ... }`, which short-circuited after the first failure - so when
-    a batch had multiple failures only the first was logged - and only returned truthy because `Logger#error`
-    happens to return true (a custom logger returning falsey would have hidden the failure from callers)
-  - It now logs each failure and returns `failed.any?`, so `NonRetryableException`/`AutoDelete` reliably see
-    that some messages may remain and need reprocessing
+  - Only the first failure of a batch was logged, and the return value depended on what the logger returned
+  - It now returns whether any delete failed, so `NonRetryableException`/`AutoDelete` reliably see that some
+    messages may remain and need reprocessing
 
 - Fix: Lifecycle events fired in reverse no longer alternate handler order (mensfeld)
-  - `Util#fire_event` reversed the stored handler array in place with `reverse!`, so an event fired more
-    than once with `reverse: true` (e.g. `:shutdown` via `stop` then `stop!`) flipped order each time
-  - It now reverses a copy, leaving the stored handler order untouched
+  - An event fired more than once with `reverse: true` (e.g. `:shutdown` via `stop` then `stop!`) flipped
+    its handler order each time
 
 - Fix: A fatal dispatch error no longer hard-kills an embedded host process (mensfeld)
-  - `Manager#handle_dispatch_error` sent `Process.kill('USR1', Process.pid)` unconditionally after a
-    dispatch error (e.g. SQS still failing once the fetcher exhausted its retries)
-  - The CLI Runner traps USR1 and turns it into a graceful shutdown, but a host embedding
-    `Shoryuken::Launcher` directly has USR1's default disposition, so the whole process - and its
-    in-flight workers - was terminated
-  - When embedded (no CLI Runner), the failing manager now just stops itself and `Launcher#healthy?`
-    reports the failure; the USR1 signal is only sent in server (CLI) mode, preserving the
-    supervisor-restart behavior there
+  - After a dispatch error (e.g. SQS still failing once the fetcher exhausted its retries) Shoryuken sent USR1
+    to its own process. A host embedding `Shoryuken::Launcher` does not trap USR1, so the whole process - and
+    its in-flight workers - was terminated
+  - When embedded, the failing manager now stops itself and `Launcher#healthy?` reports the failure; in server
+    (CLI) mode USR1 is still sent, preserving the supervisor-restart behavior
 
 - Fix: Graceful stop is now bounded by the configured timeout (mensfeld)
-  - `Launcher#stop` (the soft shutdown behind USR1/TSTP) called `executor.wait_for_termination` with no
-    argument - an unbounded wait - so a single hung worker blocked shutdown forever
-  - Both `Launcher#stop` and `Launcher#stop!` now share a `shutdown_executor` helper that waits up to
-    `Shoryuken.options[:timeout]` seconds for in-flight workers, then force-kills the executor so the
-    process can exit; the graceful stop still waits for workers, just no longer indefinitely
+  - A graceful stop (USR1/TSTP) waited without limit, so a single hung worker blocked shutdown forever
+  - `Launcher#stop` and `Launcher#stop!` now wait up to `Shoryuken.options[:timeout]` seconds for in-flight
+    workers, then force-kill the executor so the process can exit
 
 - Docs: Correct the `retry_intervals` exponential backoff documentation (mensfeld)
-  - The `exponential_backoff?` docstring claimed retries stop ("before giving up") after the last configured
-    interval. They do not: once the intervals are exhausted, the last interval is reused for every later
-    attempt, and SQS's redrive policy (maxReceiveCount) is what ultimately moves a message to a dead-letter queue
-  - Added a spec pinning that far-later attempts keep reusing the last interval
+  - Retries do not stop after the last configured interval: that interval is reused for every later attempt,
+    and SQS's redrive policy (maxReceiveCount) is what moves a message to a dead-letter queue
 
 - Fix: `CurrentAttributes.persist` no longer drops a class when called once per class (mensfeld)
-  - The storage key was derived from the per-call index, so registering classes across separate `persist`
-    calls made the third call reuse `cattr_0` and silently overwrite the second class - its attributes were
-    then never serialized or restored
-  - The key now uses the running registry size, so incremental and single-call registration both yield
-    distinct, stable keys (single-call `persist(A, B, C)` keys are unchanged)
+  - Registering classes across separate `persist` calls made the third call silently overwrite the second
+    class, so its attributes were never serialized or restored. Single-call `persist(A, B, C)` is unchanged
 
 - Fix: Busy-processor accounting no longer breaks when processor completion raises (mensfeld)
-  - `Manager#assign` chained `.then { processor_done }.rescue { processor_done }`, so an exception inside
-    `processor_done` (SQS lookups or a polling strategy's `message_processed` callback) ran completion twice
-  - The busy counter was decremented twice for one message and drifted negative, inflating `ready` and
-    silently breaking the configured concurrency limit for the life of the process
-  - Completion now runs in an `ensure` around processing (exactly once), and `processor_done` logs
-    instead of leaking exceptions from the FIFO bookkeeping
+  - An exception in completion (SQS lookups or a polling strategy's `message_processed` callback) decremented
+    the busy counter twice for one message, silently breaking the configured concurrency limit for the life
+    of the process
+  - Completion now runs exactly once, and errors from the FIFO bookkeeping are logged instead of raised
 
 - Fix: Repeated graceful stop no longer deadlocks the process (mensfeld)
-  - `Manager#await_dispatching_in_progress` popped a signal queue that received exactly one token,
-    so a second `Launcher#stop` blocked forever on an empty queue
-  - Operationally this was the TSTP -> USR1 sequence: both signals trigger a graceful stop, leaving
-    the process stuck in the signal loop where even TERM/INT were no longer handled (only SIGKILL worked)
-  - The dispatch loop now closes the signal queue instead of pushing a token, releasing every pending
-    and future waiter; the dispatch chain also releases waiters if the executor rejects a post during
-    a racing hard shutdown
+  - A second `Launcher#stop` (e.g. TSTP then USR1) blocked forever, leaving the process stuck where even
+    TERM/INT were no longer handled (only SIGKILL worked)
 
 - Fix: `non_retryable_exceptions` is no longer ignored when `retry_intervals` is also configured (mensfeld)
-  - `ExponentialBackoffRetry` swallowed every exception after scheduling a retry, so `NonRetryableException`
-    (which sits outside it in the default middleware chain) never saw non-retryable errors - poison messages
-    were retried indefinitely (with the last interval repeated) instead of being deleted immediately
-  - `ExponentialBackoffRetry` now re-raises exceptions classified as non-retryable so the message gets deleted
-  - Exception classification is extracted to `NonRetryableException.non_retryable?` and shared by both middlewares
+  - `ExponentialBackoffRetry` swallowed every exception after scheduling a retry, so poison messages were
+    retried indefinitely (with the last interval repeated) instead of being deleted immediately
+  - It now re-raises non-retryable exceptions so the message gets deleted. The classification is shared by
+    both middlewares via `NonRetryableException.non_retryable?`
+
+- Fix: `auto_visibility_timeout` no longer fails every message when the queue's visibility timeout is 5 seconds or less (mensfeld)
+  - The extension timer was scheduled 5 seconds before the visibility timeout expired. For such timeouts that
+    interval was not positive, so `TimerTask` raised `ArgumentError` before the worker ran
+  - For such timeouts the visibility is now extended after half the timeout. With a timeout of 0 or less, a warning
+    is logged and the visibility is not extended. The worker runs in both cases
+
+- Fix: `shoryuken sqs requeue` and `mv` no longer crash on a message attribute with no string or binary value (mensfeld)
+  - To keep each batch under the SQS batch size limit, the CLI adds up the size of every message attribute. Such an
+    attribute (e.g. a list-type attribute) raised a `TypeError` there and aborted the whole batch. Its value now adds
+    0 bytes to that size
+
+- Fix: The visibility-extension timer of `auto_visibility_timeout` now runs at normal thread priority (mensfeld)
+  - It inherited the worker thread's lowered priority (`Shoryuken.thread_priority`, default -1). Under CPU contention
+    a delayed extension could miss the visibility timeout, so SQS delivered the message again while it was still
+    being processed
+
+- Fix: Every class registered with `CurrentAttributes.persist` is now reset after each job (mensfeld)
+  - Only the classes whose attributes were in the message were reset. With `enable_reloading` off (the default), a
+    value set during a job whose message had no attributes of a class (e.g. enqueued before `persist` was configured,
+    or by another producer) could leak into the next job on the same worker thread
+
+- Fix: A FIFO queue without a batch worker now receives one message at a time also when the `QueueConfiguration`
+  options of a custom polling strategy set `max_number_of_messages` (mensfeld)
+  - That option replaced the one-message cap, so SQS could return several messages of one message group, and they
+    were processed in parallel, out of order
+  - The cap is now applied after these options. The built-in polling strategies are not affected
 
 - Enhancement: Use dynamic Ruby warning category opt-in in test helpers (mensfeld)
-  - Replace version-gated `Warning[:performance]` with `Warning.categories`-based auto-enablement
-  - Automatically enables all non-deprecated, non-experimental warning categories for forward compatibility
-  - Applied to both `spec/spec_helper.rb` and `spec/integrations_helper.rb`
+  - Test helpers enable all non-deprecated, non-experimental warning categories via `Warning.categories`
+    instead of a version-gated `Warning[:performance]`
 
 ## [7.0.2] - 2026-04-16
 
@@ -393,9 +564,7 @@
   - Rename `setup_localstack` to `setup_sqs` and `bin/clean_localstack` to `bin/clean_sqs`
 
 - Fix: Allow custom polling strategy to be configured per-group via `add_group` (mensfeld)
-  - `add_group` now accepts `polling_strategy:` keyword argument
-  - `polling_strategy()` reads from the groups hash populated by `add_group`, with fallback to raw options
-  - `EnvironmentLoader` passes `polling_strategy` through when parsing YAML group config
+  - `add_group` now accepts a `polling_strategy:` keyword argument; a group in the YAML config can set `polling_strategy` too
   - [#925](https://github.com/ruby-shoryuken/shoryuken/issues/925)
 
 ## [7.0.1] - 2026-02-07
@@ -404,8 +573,7 @@
   - [#958](https://github.com/ruby-shoryuken/shoryuken/pull/958)
 
 - Fix: ActiveJob keyword arguments support (mensfeld)
-  - Jobs with keyword arguments were broken due to improper argument forwarding in `SQSSendMessageParametersSupport#initialize`
-  - Use Ruby's argument forwarding (`...`) to properly pass all arguments including keyword arguments
+  - Jobs with keyword arguments were broken by incorrect argument forwarding
   - [#962](https://github.com/ruby-shoryuken/shoryuken/pull/962)
 
 - Fix: Replace `ArgumentError` with custom `FifoDelayNotSupportedError` for FIFO delay errors
@@ -426,6 +594,22 @@
   - `Shoryuken::Errors::InvalidDelayError` for delays exceeding SQS 15-minute maximum
   - `Shoryuken::Errors::InvalidArnError` for invalid ARN format
   - Replaces generic Ruby exceptions (ArgumentError, RuntimeError) with specific error types
+
+- Breaking: Rename the ActiveJob wrapper class from `ActiveJob::QueueAdapters::ShoryukenAdapter::JobWrapper` to
+  `Shoryuken::ActiveJob::JobWrapper`
+  - Each ActiveJob message carries this name in its `shoryuken_class` message attribute. A worker of one version
+    cannot use the name in a message enqueued by the other and falls back to the worker registered for the queue.
+    With none registered, it logs `No worker found for <queue>` and does not delete the message
+  - Drain the ActiveJob queues before you deploy 7.0 or roll back to 6.x; do not run 6.x and 7.0 workers or
+    producers side by side
+  - [#902](https://github.com/ruby-shoryuken/shoryuken/pull/902)
+
+- Breaking: Move the ActiveJob adapter files to Rails-compliant paths; a `require` of an old path raises `LoadError`
+  - `shoryuken/extensions/active_job_adapter` is now `active_job/queue_adapters/shoryuken_adapter`
+  - `shoryuken/extensions/active_job_concurrent_send_adapter` is now
+    `active_job/queue_adapters/shoryuken_concurrent_send_adapter`
+  - `shoryuken/extensions/active_job_extensions` is now `active_job/extensions`
+  - [#902](https://github.com/ruby-shoryuken/shoryuken/pull/902)
 
 - Removed: `Shoryuken::Shutdown` class
   - This class was unused since the Celluloid removal in 2016
@@ -458,8 +642,7 @@
   - Implements `stopping?` method in ActiveJob adapters to signal graceful shutdown
   - Enables jobs to checkpoint progress and resume after interruption
   - Handles past timestamps correctly (SQS treats negative delays as immediate delivery)
-  - Tracks shutdown state in Launcher via `stopping?` flag
-  - Leverages existing Shoryuken shutdown lifecycle (stop/stop! methods)
+  - Tracks shutdown state via the `Launcher#stopping?` flag
   - See Rails PR #55127 for more details on ActiveJob Continuations
 
 - Enhancement: Add CurrentAttributes persistence support
@@ -477,7 +660,7 @@
   - Users on Ruby 3.1 should upgrade or remain on Shoryuken 6.x
 
 - Breaking: Remove support for Rails versions older than 7.2
-  - Rails 7.0 and 7.1 have reached end-of-life (April 2025) and are no longer supported
+  - Rails 7.0 (April 2025) and 7.1 (October 2025) have reached end-of-life and are no longer supported
   - Supported Rails versions: 7.2, 8.0, and 8.1
   - Users on older Rails versions should upgrade or remain on Shoryuken 6.x
 
@@ -493,8 +676,8 @@
 
 - Enhancement: Replace Concurrent::Hash with pure Ruby AtomicHash
   - Removes external dependency on concurrent-ruby for hash operations
-  - Introduces Shoryuken::Helpers::AtomicHash with mutex-protected writes and concurrent reads
-  - Ensures JRuby compatibility while maintaining high performance for read-heavy workloads
+  - Introduces Shoryuken::Helpers::AtomicHash with every operation guarded by a Mutex
+  - Ensures JRuby compatibility
   - [#866](https://github.com/ruby-shoryuken/shoryuken/pull/866)
   - [#867](https://github.com/ruby-shoryuken/shoryuken/pull/867)
   - [#868](https://github.com/ruby-shoryuken/shoryuken/pull/868)
@@ -505,15 +688,11 @@
   - Introduces Shoryuken::Helpers::StringUtils.constantize for dynamic class loading
   - Eliminates unnecessary ActiveSupport dependencies
   - Completely removes lib/shoryuken/core_ext.rb file
-  - Maintains all existing functionality while following Ruby best practices
-  - Improves code maintainability and reduces global namespace pollution
 
 - Enhancement: Implement Zeitwerk autoloading
   - Replaces manual require statements with Zeitwerk-based autoloading
   - Adds zeitwerk dependency for modern Ruby module loading
   - Splits polling classes into properly named files (BaseStrategy, QueueConfiguration)
-  - Reduces startup overhead and improves code organization
-  - Maintains backward compatibility while modernizing the codebase
 
 - Enhancement: Increase `SendMessageBatch` to 1MB to align with AWS
   - [#864](https://github.com/ruby-shoryuken/shoryuken/pull/864)
@@ -542,14 +721,6 @@
 - Fix integration tests by updating aws-sdk-sqs and replacing moto with LocalStack
   - [#782](https://github.com/ruby-shoryuken/shoryuken/pull/782)
   - [#783](https://github.com/ruby-shoryuken/shoryuken/pull/783)
-
-- Breaking: Remove support of Ruby versions older than 3.1
-  - [#783](https://github.com/ruby-shoryuken/shoryuken/pull/783)
-  - [#850](https://github.com/ruby-shoryuken/shoryuken/pull/850)
-
-- Breaking: Remove support of Rails versions older than 7.0
-  - [#783](https://github.com/ruby-shoryuken/shoryuken/pull/783)
-  - [#850](https://github.com/ruby-shoryuken/shoryuken/pull/850)
 
 - Breaking: Require `aws-sdk-sqs` `>=` `1.66`:
   - [#783](https://github.com/ruby-shoryuken/shoryuken/pull/783)
@@ -608,7 +779,8 @@
 
 - Breaking changes: Initialize Rails before parsing config file
   - [#686](https://github.com/ruby-shoryuken/shoryuken/pull/686)
-  - Previously, Shoryuken read its configuration from an optional YAML file, then allowed CLI arguments to override those, then initialized the Rails application (provided that `--rails` or `-R` was specified). This behavior meant that the config file did not have access to things like environment variables that were initialized by Rails (such as when using `dotenv`). With this change, Rails is initialized much earlier in the process. After Rails is initialized, the YAML configuration file is interpreted, and CLI arguments are finally interpreted last. Most applications will not need to undergo changes in order to upgrade, but the new load order could technically result in different behavior depending on the application's YAML configuration file or Rails initializers.
+  - With `--rails`/`-R`, Rails is now initialized first, then the YAML config file is read, then CLI arguments. Before, Rails came last, so the config file could not use environment variables set by Rails (e.g. with `dotenv`)
+  - Most applications need no changes, but the new load order can change behavior depending on the YAML config file or Rails initializers
 
 ## [v5.3.2] - 2022-01-19
 

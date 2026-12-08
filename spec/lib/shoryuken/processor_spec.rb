@@ -46,19 +46,21 @@ RSpec.describe Shoryuken::Processor do
       end
 
       before do
-        class WorkerCalledMiddlewareWorker
-          include Shoryuken::Worker
+        stub_const(
+          'WorkerCalledMiddlewareWorker',
+          Class.new do
+            include Shoryuken::Worker
 
-          shoryuken_options queue: 'worker_called_middleware'
+            shoryuken_options queue: 'worker_called_middleware'
 
-          def perform(sqs_msg, body); end
-        end
+            def perform(sqs_msg, body); end
+          end
+        )
       end
 
       context 'server' do
         before do
           allow_any_instance_of(Shoryuken::Options).to receive(:server?).and_return(true)
-          WorkerCalledMiddlewareWorker.instance_variable_set(:@_server_chain, nil) # un-memoize middleware
 
           Shoryuken.configure_server do |config|
             config.server_middleware do |chain|
@@ -86,7 +88,6 @@ RSpec.describe Shoryuken::Processor do
       context 'client' do
         before do
           allow_any_instance_of(Shoryuken::Options).to receive(:server?).and_return(false)
-          WorkerCalledMiddlewareWorker.instance_variable_set(:@_server_chain, nil) # un-memoize middleware
 
           Shoryuken.configure_server do |config|
             config.server_middleware do |chain|
@@ -129,6 +130,7 @@ RSpec.describe Shoryuken::Processor do
           def unblock(*); end
           def kernel_sleep(*); end
           def io_wait(*); end
+          def fiber_interrupt(*); end
           def close; end
         end.new
       end
