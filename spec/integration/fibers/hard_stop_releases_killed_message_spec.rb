@@ -3,9 +3,6 @@
 # This spec tests that Launcher#stop! in fiber mode kills a worker still busy past `timeout` and releases its message,
 # so SQS delivers it again at once, as in thread mode. The kill cancels the worker's task with `Async::Cancel`: no
 # exception handler is called for it.
-#
-# It used to call the exception handlers with `Async::Cancel` and leave the message in flight for the whole visibility
-# timeout.
 
 require 'timeout'
 
