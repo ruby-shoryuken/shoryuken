@@ -56,7 +56,8 @@ end
 # --- a raising on_start block stops the start ---
 
 with_queue_and_dir do |queue, dir|
-  boot_file = write_boot_file(dir, queue, "Shoryuken.on_start { raise 'on_start failure' }")
+  # The wait gives managers started before the block the time to poll and process the message
+  boot_file = write_boot_file(dir, queue, "Shoryuken.on_start { sleep 2; raise 'on_start failure' }")
 
   Shoryuken::Client.queues(queue).send_message(message_body: 'on_start')
 
