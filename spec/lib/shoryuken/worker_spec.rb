@@ -144,6 +144,16 @@ RSpec.describe Shoryuken::Worker do
         expect(worker.auto_delete?).to be(false)
       end
 
+      it 'applies a write inside an Array value of the defaults' do
+        Shoryuken.default_worker_options = { retry_intervals: [1, 2], auto_delete: true }
+        worker = stub_const('ArrayValueDefaultsWorker', Class.new { include Shoryuken::Worker })
+        expect(worker.get_shoryuken_options['retry_intervals']).to eq([1, 2])
+
+        Shoryuken.default_worker_options[:retry_intervals] << 3
+
+        expect(worker.get_shoryuken_options['retry_intervals']).to eq([1, 2, 3])
+      end
+
       it 'applies the Symbol key when the defaults hold both key types for one option' do
         Shoryuken.default_worker_options = { 'auto_delete' => false }
         worker = stub_const('TwinKeyDefaultsWorker', Class.new { include Shoryuken::Worker })
