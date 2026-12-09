@@ -86,8 +86,9 @@ with_queue_and_dir do |queue, dir|
     output,
     'WARN: Active Job uses ActiveJob::QueueAdapters::AsyncAdapter, not the Shoryuken adapter: retry_on retries, ' \
     'continuation resumes and jobs enqueued from jobs will not go to SQS. ' \
-    'Check config/environments/production.rb, where a new Rails 8 app sets config.active_job.queue_adapter ' \
-    'to :solid_queue'
+    'Set config.active_job.queue_adapter = :shoryuken in config/application.rb and check ' \
+    'config/environments/production.rb for an override; a new Rails 8 app sets :solid_queue in ' \
+    'config/environments/production.rb'
   )
 
   output = run_adapter_warning_app(dir, queue, 'AJ_ADAPTER' => 'shoryuken')

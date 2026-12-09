@@ -840,13 +840,13 @@ RSpec.describe Shoryuken::EnvironmentLoader do
       allow(subject).to receive(:validate_queues)
       allow(subject).to receive(:validate_workers)
       allow(subject).to receive(:validate_database_pool)
-      stub_const('Rails', double(env: 'production'))
+      stub_const('Rails', double(env: 'staging'))
       Shoryuken.options[:concurrency] = 3
       Shoryuken.options[:queues] = ['queue1']
       allow(Shoryuken.logger).to receive(:warn) { |&message| warnings << message.call }
     end
 
-    it 'warns when Active Job uses another adapter' do
+    it 'warns when Active Job uses another adapter, naming the environment file' do
       stub_const('ActiveJob::QueueAdapters::SolidQueueAdapter', Class.new)
       allow(ActiveJob::Base).to receive(:queue_adapter)
         .and_return(ActiveJob::QueueAdapters::SolidQueueAdapter.new)
@@ -856,8 +856,9 @@ RSpec.describe Shoryuken::EnvironmentLoader do
       expect(warnings).to include(
         'Active Job uses ActiveJob::QueueAdapters::SolidQueueAdapter, not the Shoryuken adapter: retry_on retries, ' \
           'continuation resumes and jobs enqueued from jobs will not go to SQS. ' \
-          'Check config/environments/production.rb, where a new Rails 8 app sets config.active_job.queue_adapter ' \
-          'to :solid_queue'
+          'Set config.active_job.queue_adapter = :shoryuken in config/application.rb and check ' \
+          'config/environments/staging.rb for an override; a new Rails 8 app sets :solid_queue in ' \
+          'config/environments/production.rb'
       )
     end
 
@@ -905,7 +906,9 @@ RSpec.describe Shoryuken::EnvironmentLoader do
 
     context 'when the adapter cannot be read' do
       before do
-        allow(ActiveJob::Base).to receive(:queue_adapter).and_raise(RuntimeError, 'adapter not configured')
+        allow(ActiveJob::Base).to receive(:queue_adapter).and_raise(
+          RuntimeError, "Active Job adapter not configured:\n  config/environments/staging.rb:12: undefined method"
+        )
       end
 
       it 'logs why at debug level and does not warn or raise' do
@@ -915,7 +918,10 @@ RSpec.describe Shoryuken::EnvironmentLoader do
         subject.load
 
         expect(warnings.grep(/not the Shoryuken adapter/)).to be_empty
-        expect(debug_messages).to include('Skipped the Active Job adapter check: RuntimeError: adapter not configured')
+        expect(debug_messages).to include(
+          'Skipped the Active Job adapter check: RuntimeError: Active Job adapter not configured: ' \
+          'config/environments/staging.rb:12: undefined method'
+        )
       end
     end
   end

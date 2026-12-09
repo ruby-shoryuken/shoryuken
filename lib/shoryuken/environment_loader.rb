@@ -374,9 +374,9 @@ module Shoryuken
 
       Shoryuken.logger.warn do
         "Active Job uses #{adapter.class.name}, not the Shoryuken adapter: retry_on retries, continuation resumes " \
-          'and jobs enqueued from jobs will not go to SQS. Check ' \
-          "config/environments/#{::Rails.env}.rb, where a new Rails 8 app sets config.active_job.queue_adapter " \
-          'to :solid_queue'
+          'and jobs enqueued from jobs will not go to SQS. Set config.active_job.queue_adapter = :shoryuken in ' \
+          "config/application.rb and check config/environments/#{::Rails.env}.rb for an override; a new Rails 8 " \
+          'app sets :solid_queue in config/environments/production.rb'
       end
     rescue StandardError => e
       Shoryuken.logger.debug do
