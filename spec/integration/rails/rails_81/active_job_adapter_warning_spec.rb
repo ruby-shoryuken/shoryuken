@@ -5,9 +5,8 @@
 # config/environments/production.rb, which overrides an adapter set in config/application.rb. The jobs then go to
 # another backend: retry_on retries, continuation resumes and jobs enqueued from a job never reach SQS.
 #
-# The warning names the adapter and the environment file. It reads the adapter without connecting, so no backend is
-# contacted. With the adapter set to Shoryuken it does not show, and `check -R` still prints `Configuration OK` and
-# exits 0. The worker runs in every case.
+# The warning names the adapter and the files to check. With the adapter set to Shoryuken it does not show, and
+# `check -R` still prints `Configuration OK` and exits 0. The worker runs in every case.
 
 setup_sqs
 
