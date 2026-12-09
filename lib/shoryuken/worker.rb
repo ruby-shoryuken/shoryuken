@@ -262,16 +262,12 @@ module Shoryuken
         !!(get_shoryuken_options['delete'] || get_shoryuken_options['auto_delete'])
       end
 
-      # Returns the shoryuken options for this worker class, stringifying the global defaults
-      # so Symbol keys set there apply like in shoryuken_options
+      # Returns the shoryuken options for this worker class, falling back to the global defaults
+      # with String keys so Symbol keys set there apply like in shoryuken_options
       #
       # @return [Hash] the options hash
       def get_shoryuken_options # :nodoc:
-        return shoryuken_options_hash if shoryuken_options_hash
-
-        # Stringify only when needed: this read runs per message for workers without their own options
-        defaults = Shoryuken.default_worker_options
-        defaults.any? { |key, _| !key.is_a?(String) } ? stringify_keys(defaults) : defaults
+        shoryuken_options_hash || stringified_default_worker_options
       end
 
       # Converts hash keys to strings
@@ -339,6 +335,24 @@ module Shoryuken
       end
 
       private
+
+      # The global default worker options with String keys, cached until the defaults Hash is
+      # replaced or its size changes. While every key is a String the live Hash is returned, so
+      # value writes apply; rebuilding the view on every read would cost per message.
+      #
+      # @return [Hash{String => Object}] the default worker options with String keys
+      def stringified_default_worker_options
+        defaults = Shoryuken.default_worker_options
+
+        if defaults.equal?(@shoryuken_defaults_source) && defaults.size == @shoryuken_defaults_size
+          return @shoryuken_stringified_defaults || defaults
+        end
+
+        @shoryuken_defaults_source = defaults
+        @shoryuken_defaults_size = defaults.size
+        @shoryuken_stringified_defaults = defaults.all? { |key, _| key.is_a?(String) } ? nil : stringify_keys(defaults)
+        @shoryuken_stringified_defaults || defaults
+      end
 
       # Normalizes the queue option and registers the worker
       # @return [void]

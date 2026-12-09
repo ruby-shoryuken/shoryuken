@@ -101,6 +101,41 @@ RSpec.describe Shoryuken::Worker do
       end
     end
 
+    context 'when the default worker options change after a worker read them' do
+      before { @original_defaults = Shoryuken.default_worker_options.dup }
+
+      after { Shoryuken.default_worker_options = @original_defaults }
+
+      it 'applies a value write to a String key for a worker without its own options' do
+        worker = stub_const('LiveStringDefaultsWorker', Class.new { include Shoryuken::Worker })
+        expect(worker.get_shoryuken_options['batch']).to be(false)
+
+        Shoryuken.default_worker_options['batch'] = true
+
+        expect(worker.get_shoryuken_options['batch']).to be(true)
+      end
+
+      it 'applies a Symbol key added to the defaults after the first read' do
+        worker = stub_const('LateSymbolDefaultsWorker', Class.new { include Shoryuken::Worker })
+        expect(worker.auto_delete?).to be(false)
+
+        Shoryuken.default_worker_options[:auto_delete] = true
+
+        expect(worker.auto_delete?).to be(true)
+      end
+
+      it 'applies Symbol keys when a same-size Hash replaces the defaults after the first read' do
+        worker = stub_const('ReplacedDefaultsWorker', Class.new { include Shoryuken::Worker })
+        expect(worker.get_shoryuken_options['batch']).to be(false)
+
+        Shoryuken.default_worker_options = Shoryuken.default_worker_options.to_h do |key, value|
+          [key.to_sym, key == 'batch' ? true : value]
+        end
+
+        expect(worker.get_shoryuken_options['batch']).to be(true)
+      end
+    end
+
     it 'accepts a symbol as a queue and converts to string' do
       class SymbolQueueTestWorker
         include Shoryuken::Worker
