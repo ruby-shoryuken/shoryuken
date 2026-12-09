@@ -336,22 +336,22 @@ module Shoryuken
 
       private
 
-      # The global default worker options with String keys, cached until the defaults Hash is
-      # replaced or its size changes. While every key is a String the live Hash is returned, so
-      # value writes apply; rebuilding the view on every read would cost per message.
+      # The global default worker options with String keys. The key types are cached with the
+      # defaults' identity and size in one assignment; a Hash holding a Symbol key is stringified
+      # on every read so value writes apply, while the all-String case returns the live Hash.
       #
       # @return [Hash{String => Object}] the default worker options with String keys
       def stringified_default_worker_options
         defaults = Shoryuken.default_worker_options
+        cache = @shoryuken_defaults_cache
 
-        if defaults.equal?(@shoryuken_defaults_source) && defaults.size == @shoryuken_defaults_size
-          return @shoryuken_stringified_defaults || defaults
+        if cache && defaults.equal?(cache[0]) && defaults.size == cache[1]
+          return cache[2] ? stringify_keys(defaults) : defaults
         end
 
-        @shoryuken_defaults_source = defaults
-        @shoryuken_defaults_size = defaults.size
-        @shoryuken_stringified_defaults = defaults.all? { |key, _| key.is_a?(String) } ? nil : stringify_keys(defaults)
-        @shoryuken_stringified_defaults || defaults
+        stringify = defaults.any? { |key, _| !key.is_a?(String) }
+        @shoryuken_defaults_cache = [defaults, defaults.size, stringify]
+        stringify ? stringify_keys(defaults) : defaults
       end
 
       # Normalizes the queue option and registers the worker

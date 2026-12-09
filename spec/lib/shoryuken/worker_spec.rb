@@ -124,6 +124,26 @@ RSpec.describe Shoryuken::Worker do
         expect(worker.auto_delete?).to be(true)
       end
 
+      it 'applies a String value write when the defaults also hold a Symbol key' do
+        Shoryuken.default_worker_options[:auto_visibility_timeout] = true
+        worker = stub_const('MixedDefaultsWorker', Class.new { include Shoryuken::Worker })
+        expect(worker.get_shoryuken_options['batch']).to be(false)
+
+        Shoryuken.default_worker_options['batch'] = true
+
+        expect(worker.get_shoryuken_options['batch']).to be(true)
+      end
+
+      it 'applies a Symbol value write after the first read' do
+        Shoryuken.default_worker_options = { auto_delete: true }
+        worker = stub_const('SymbolWriteDefaultsWorker', Class.new { include Shoryuken::Worker })
+        expect(worker.auto_delete?).to be(true)
+
+        Shoryuken.default_worker_options[:auto_delete] = false
+
+        expect(worker.auto_delete?).to be(false)
+      end
+
       it 'applies Symbol keys when a same-size Hash replaces the defaults after the first read' do
         worker = stub_const('ReplacedDefaultsWorker', Class.new { include Shoryuken::Worker })
         expect(worker.get_shoryuken_options['batch']).to be(false)
