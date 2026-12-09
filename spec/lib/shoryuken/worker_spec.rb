@@ -144,6 +144,21 @@ RSpec.describe Shoryuken::Worker do
         expect(worker.auto_delete?).to be(false)
       end
 
+      it 'applies the Symbol key when the defaults hold both key types for one option' do
+        Shoryuken.default_worker_options = { 'auto_delete' => false }
+        worker = stub_const('TwinKeyDefaultsWorker', Class.new { include Shoryuken::Worker })
+
+        Shoryuken.default_worker_options[:auto_delete] = true
+
+        # the shipped defaults hold String twins for the common options; the Symbol write must
+        # win or `default_worker_options[:auto_delete] = true` would stay ignored
+        expect(worker.auto_delete?).to be(true)
+
+        # consequence of the same precedence, maintainer confirmation requested
+        Shoryuken.default_worker_options['auto_delete'] = false
+        expect(worker.auto_delete?).to be(true)
+      end
+
       it 'applies Symbol keys when a same-size Hash replaces the defaults after the first read' do
         worker = stub_const('ReplacedDefaultsWorker', Class.new { include Shoryuken::Worker })
         expect(worker.get_shoryuken_options['batch']).to be(false)
