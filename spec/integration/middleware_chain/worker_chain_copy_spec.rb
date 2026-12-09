@@ -32,6 +32,7 @@ end
 EarlyGlobal = recording_middleware(:early_global)
 WorkerOnly = recording_middleware(:worker_only)
 LateGlobal = recording_middleware(:late_global)
+AfterRunGlobal = recording_middleware(:after_run_global)
 
 Shoryuken.server_middleware do |chain|
   chain.add EarlyGlobal
@@ -92,3 +93,11 @@ assert_equal(
   DT[:performed].sort_by(&:first)
 )
 assert_equal(0, queue_size(CHILD_QUEUE))
+
+Shoryuken.server_middleware do |chain|
+  chain.add AfterRunGlobal
+end
+
+[ParentWorker, PlainWorker, ChildWorker].each do |worker|
+  refute(worker.server_middleware.exists?(AfterRunGlobal), "#{worker} shares the global chain")
+end
