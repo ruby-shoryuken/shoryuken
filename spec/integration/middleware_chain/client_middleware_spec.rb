@@ -110,7 +110,9 @@ end
 end
 
 Shoryuken.worker_executor = Shoryuken::Worker::InlineExecutor
-ClientMiddlewareWorker.perform_async('inline before-middleware')
+ClientMiddlewareWorker.perform_async('inline perform_async before-middleware')
+ClientMiddlewareWorker.perform_in(1, 'inline perform_in before-middleware')
 
 assert_equal(8, DT[:client_calls].size, 'InlineExecutor must not call the client middleware')
-assert_includes(DT[:worker_bodies], 'inline before-middleware')
+assert_includes(DT[:worker_bodies], 'inline perform_async before-middleware')
+assert_includes(DT[:worker_bodies], 'inline perform_in before-middleware')
