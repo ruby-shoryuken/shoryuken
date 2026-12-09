@@ -1,5 +1,12 @@
 ## [Unreleased]
 
+- Enhancement: `shoryuken start -R` and `shoryuken check -R` warn at boot when Active Job is loaded but its queue
+  adapter is not the Shoryuken adapter, because `retry_on` retries, continuation resumes and jobs enqueued from a
+  job then go to another backend instead of SQS
+  - A new Rails 8 app writes `config.active_job.queue_adapter = :solid_queue` into `config/environments/production.rb`,
+    which overrides an adapter set in `config/application.rb`; the warning names the adapter and the environment file
+    to check
+
 - Fix: `Shoryuken::Queue#send_messages` runs the client middleware for each message of the batch, so Active Job
   `perform_all_later` runs it too
   - Batch sends skipped the client middleware: a middleware that adds message attributes (such as a tracing context)

@@ -205,6 +205,28 @@ RSpec.describe Shoryuken::EnvironmentLoader do
       end
     end
 
+    context 'when Rails is loaded and Active Job uses another adapter' do
+      subject { described_class.new(rails: true) }
+
+      before do
+        require 'active_job/queue_adapters/shoryuken_adapter'
+        Shoryuken.options[:queues] = ['queue1']
+        allow(Shoryuken).to receive(:active_job?).and_return(true)
+        stub_const('ActiveJob::QueueAdapters::SolidQueueAdapter', Class.new)
+        allow(ActiveJob::Base).to receive(:queue_adapter)
+          .and_return(ActiveJob::QueueAdapters::SolidQueueAdapter.new)
+        stub_const('Rails', double(env: 'production'))
+      end
+
+      it 'logs the warning and returns no problems, so the exit status is unchanged' do
+        expect(Shoryuken.logger).to receive(:warn) do |&block|
+          expect(block.call).to include('not the Shoryuken adapter')
+        end
+
+        expect(subject.check).to eq([])
+      end
+    end
+
     context 'when no queues are configured' do
       before do
         Shoryuken.options[:queues] = []
@@ -818,7 +840,7 @@ RSpec.describe Shoryuken::EnvironmentLoader do
       allow(subject).to receive(:validate_queues)
       allow(subject).to receive(:validate_workers)
       allow(subject).to receive(:validate_database_pool)
-      stub_const('Rails', Class.new { def self.env; 'production'; end })
+      stub_const('Rails', double(env: 'production'))
       Shoryuken.options[:concurrency] = 3
       Shoryuken.options[:queues] = ['queue1']
       allow(Shoryuken.logger).to receive(:warn) { |&message| warnings << message.call }
