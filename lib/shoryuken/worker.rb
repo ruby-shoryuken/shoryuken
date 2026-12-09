@@ -262,10 +262,16 @@ module Shoryuken
         !!(get_shoryuken_options['delete'] || get_shoryuken_options['auto_delete'])
       end
 
-      # Returns the shoryuken options for this worker class
+      # Returns the shoryuken options for this worker class, stringifying the global defaults
+      # so Symbol keys set there apply like in shoryuken_options
+      #
       # @return [Hash] the options hash
       def get_shoryuken_options # :nodoc:
-        shoryuken_options_hash || Shoryuken.default_worker_options
+        return shoryuken_options_hash if shoryuken_options_hash
+
+        # Stringify only when needed: this read runs per message for workers without their own options
+        defaults = Shoryuken.default_worker_options
+        defaults.any? { |key, _| !key.is_a?(String) } ? stringify_keys(defaults) : defaults
       end
 
       # Converts hash keys to strings

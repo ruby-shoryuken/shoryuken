@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+- Fix: Symbol keys in `Shoryuken.default_worker_options` apply to workers like String keys do
+  - `Shoryuken.default_worker_options = { auto_delete: true }` and `Shoryuken.default_worker_options[:auto_delete] = true`
+    now reach a worker that does not set `auto_delete` itself; both were silently ignored
+
 - Fix: `Shoryuken::Queue#send_messages` runs the client middleware for each message of the batch, so Active Job
   `perform_all_later` runs it too
   - Batch sends skipped the client middleware: a middleware that adds message attributes (such as a tracing context)

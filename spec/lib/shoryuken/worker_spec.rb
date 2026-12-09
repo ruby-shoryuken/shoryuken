@@ -67,6 +67,40 @@ RSpec.describe Shoryuken::Worker do
       expect(GlobalDefaultsTestWorker.get_shoryuken_options['batch']).to eq false
     end
 
+    context 'when the default worker options use Symbol keys' do
+      before { @original_defaults = Shoryuken.default_worker_options.dup }
+
+      after { Shoryuken.default_worker_options = @original_defaults }
+
+      it 'applies Symbol keys set through the writer' do
+        Shoryuken.default_worker_options = { auto_delete: true }
+        worker = stub_const('SymbolDefaultsSetterWorker', Class.new { include Shoryuken::Worker })
+
+        worker.shoryuken_options(queue: 'symbol_defaults_setter_queue')
+
+        expect(worker.get_shoryuken_options['auto_delete']).to be(true)
+        expect(worker.auto_delete?).to be(true)
+      end
+
+      it 'applies a Symbol key written into the returned Hash' do
+        Shoryuken.default_worker_options[:auto_delete] = true
+        worker = stub_const('SymbolDefaultsWrittenWorker', Class.new { include Shoryuken::Worker })
+
+        worker.shoryuken_options(queue: 'symbol_defaults_written_queue')
+
+        expect(worker.get_shoryuken_options['auto_delete']).to be(true)
+        expect(worker.auto_delete?).to be(true)
+      end
+
+      it 'applies Symbol keys to a worker that sets no options of its own' do
+        Shoryuken.default_worker_options = { queue: 'symbol_defaults_plain_queue', auto_delete: true }
+        worker = stub_const('SymbolDefaultsPlainWorker', Class.new { include Shoryuken::Worker })
+
+        expect(worker.get_shoryuken_options['queue']).to eq('symbol_defaults_plain_queue')
+        expect(worker.auto_delete?).to be(true)
+      end
+    end
+
     it 'accepts a symbol as a queue and converts to string' do
       class SymbolQueueTestWorker
         include Shoryuken::Worker
