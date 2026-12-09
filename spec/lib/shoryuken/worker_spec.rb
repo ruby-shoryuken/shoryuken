@@ -68,10 +68,6 @@ RSpec.describe Shoryuken::Worker do
     end
 
     context 'when the default worker options use Symbol keys' do
-      before { @original_defaults = Shoryuken.default_worker_options.dup }
-
-      after { Shoryuken.default_worker_options = @original_defaults }
-
       it 'applies Symbol keys set through the writer' do
         Shoryuken.default_worker_options = { auto_delete: true }
         worker = stub_const('SymbolDefaultsSetterWorker', Class.new { include Shoryuken::Worker })
@@ -102,10 +98,6 @@ RSpec.describe Shoryuken::Worker do
     end
 
     context 'when the default worker options change after a worker read them' do
-      before { @original_defaults = Shoryuken.default_worker_options.dup }
-
-      after { Shoryuken.default_worker_options = @original_defaults }
-
       it 'applies a value write to a String key for a worker without its own options' do
         worker = stub_const('LiveStringDefaultsWorker', Class.new { include Shoryuken::Worker })
         expect(worker.get_shoryuken_options['batch']).to be(false)
@@ -154,17 +146,16 @@ RSpec.describe Shoryuken::Worker do
         expect(worker.get_shoryuken_options['retry_intervals']).to eq([1, 2, 3])
       end
 
-      it 'applies the Symbol key when the defaults hold both key types for one option' do
+      it 'applies the last-added key when the defaults hold both key types for one option' do
         Shoryuken.default_worker_options = { 'auto_delete' => false }
         worker = stub_const('TwinKeyDefaultsWorker', Class.new { include Shoryuken::Worker })
 
         Shoryuken.default_worker_options[:auto_delete] = true
 
-        # the shipped defaults hold String twins for the common options; the Symbol write must
-        # win or `default_worker_options[:auto_delete] = true` would stay ignored
+        # stringify_keys keeps the key added last; a Symbol write onto the shipped defaults is
+        # always added last, so it applies over the shipped String twin
         expect(worker.auto_delete?).to be(true)
 
-        # consequence of the same precedence, maintainer confirmation requested
         Shoryuken.default_worker_options['auto_delete'] = false
         expect(worker.auto_delete?).to be(true)
       end

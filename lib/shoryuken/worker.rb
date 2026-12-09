@@ -336,27 +336,30 @@ module Shoryuken
 
       private
 
-      # The global default worker options with String keys. The key types are cached with the defaults' identity
-      # and size in one assignment; while every key is a String the live Hash is returned, so value writes apply.
-      # A Hash holding a Symbol key gets its String-keyed copy cached with `Hash#hash`, which covers keys and
-      # values, so any write rebuilds the copy; rebuilding it on every read would cost about 10 allocations/msg.
+      # Cache of the defaults' String-keyed view: source Hash, entry count, whether it holds Symbol
+      # keys, the last `Hash#hash` of the source and the view built from it.
+      DefaultsView = Struct.new(:source, :key_count, :symbol_keys, :fingerprint, :view) # :nodoc:
+
+      # The global default worker options with String keys. In-place writes to the defaults Hash must apply, so each
+      # read validates the cached String-keyed view against the live Hash; rebuilding the view per read measured
+      # too costly. The cache is one frozen object assigned in a single write, so concurrent readers never see a
+      # half-updated view.
       #
       # @return [Hash{String => Object}] the default worker options with String keys
       def stringified_default_worker_options
         defaults = Shoryuken.default_worker_options
         cache = @shoryuken_defaults_cache
 
-        if cache && defaults.equal?(cache[0]) && defaults.size == cache[1]
-          return defaults unless cache[2]
-          return cache[4] if cache[3] == defaults.hash
+        if cache && cache.source.equal?(defaults) && cache.key_count == defaults.size
+          return defaults unless cache.symbol_keys
+          return cache.view if cache.fingerprint == defaults.hash
         elsif defaults.all? { |key, _| key.is_a?(String) }
-          @shoryuken_defaults_cache = [defaults, defaults.size, false]
+          @shoryuken_defaults_cache = DefaultsView.new(defaults, defaults.size, false).freeze
           return defaults
         end
 
-        hash = defaults.hash
         view = stringify_keys(defaults)
-        @shoryuken_defaults_cache = [defaults, defaults.size, true, hash, view]
+        @shoryuken_defaults_cache = DefaultsView.new(defaults, defaults.size, true, defaults.hash, view).freeze
         view
       end
 
