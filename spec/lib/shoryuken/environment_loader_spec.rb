@@ -803,6 +803,101 @@ RSpec.describe Shoryuken::EnvironmentLoader do
     end
   end
 
+  describe 'Active Job adapter check' do
+    subject { described_class.new(rails: true) }
+
+    let(:warnings) { [] }
+
+    before do
+      require 'active_job/queue_adapters/shoryuken_adapter'
+      require 'active_job/queue_adapters/shoryuken_concurrent_send_adapter'
+      allow(Shoryuken).to receive(:active_job?).and_return(true)
+      Shoryuken.groups.clear
+      allow(subject).to receive(:prefix_active_job_queue_names)
+      allow(subject).to receive(:require_workers)
+      allow(subject).to receive(:validate_queues)
+      allow(subject).to receive(:validate_workers)
+      allow(subject).to receive(:validate_database_pool)
+      stub_const('Rails', Class.new { def self.env; 'production'; end })
+      Shoryuken.options[:concurrency] = 3
+      Shoryuken.options[:queues] = ['queue1']
+      allow(Shoryuken.logger).to receive(:warn) { |&message| warnings << message.call }
+    end
+
+    it 'warns when Active Job uses another adapter' do
+      stub_const('ActiveJob::QueueAdapters::SolidQueueAdapter', Class.new)
+      allow(ActiveJob::Base).to receive(:queue_adapter)
+        .and_return(ActiveJob::QueueAdapters::SolidQueueAdapter.new)
+
+      subject.load
+
+      expect(warnings).to include(
+        'Active Job uses ActiveJob::QueueAdapters::SolidQueueAdapter, not the Shoryuken adapter: retry_on retries, ' \
+          'continuation resumes and jobs enqueued from jobs will not go to SQS. ' \
+          'Check config/environments/production.rb, where a new Rails 8 app sets config.active_job.queue_adapter ' \
+          'to :solid_queue'
+      )
+    end
+
+    context 'when Active Job uses the Shoryuken adapter' do
+      it 'does not warn' do
+        allow(ActiveJob::Base).to receive(:queue_adapter)
+          .and_return(ActiveJob::QueueAdapters::ShoryukenAdapter.new)
+
+        subject.load
+
+        expect(warnings.grep(/not the Shoryuken adapter/)).to be_empty
+      end
+    end
+
+    context 'when Active Job uses the Shoryuken concurrent send adapter' do
+      it 'does not warn' do
+        allow(ActiveJob::Base).to receive(:queue_adapter)
+          .and_return(ActiveJob::QueueAdapters::ShoryukenConcurrentSendAdapter.new)
+
+        subject.load
+
+        expect(warnings.grep(/not the Shoryuken adapter/)).to be_empty
+      end
+    end
+
+    context 'when Rails is not loaded' do
+      subject { described_class.new({}) }
+
+      it 'does not check the adapter' do
+        expect(ActiveJob::Base).not_to receive(:queue_adapter)
+
+        subject.load
+      end
+    end
+
+    context 'when Active Job is not loaded' do
+      before { allow(Shoryuken).to receive(:active_job?).and_return(false) }
+
+      it 'does not warn' do
+        subject.load
+
+        expect(warnings.grep(/not the Shoryuken adapter/)).to be_empty
+      end
+    end
+
+    context 'when the adapter cannot be read' do
+      before do
+        allow(ActiveJob::Base).to receive(:queue_adapter).and_raise(RuntimeError, 'adapter not configured')
+      end
+
+      it 'logs why at debug level and does not warn or raise' do
+        debug_messages = []
+        allow(Shoryuken.logger).to receive(:debug) { |&message| debug_messages << message.call }
+
+        subject.load
+
+        expect(warnings.grep(/not the Shoryuken adapter/)).to be_empty
+        expect(debug_messages).to include('Skipped the Active Job adapter check: RuntimeError: adapter not configured')
+      end
+    end
+  end
+
   describe '#parse_queues loads default queues' do
     before do
       allow(subject).to receive(:initialize_rails)

@@ -87,6 +87,7 @@ module Shoryuken
       validate_queues
       validate_workers
       validate_database_pool if load_rails?
+      validate_active_job_adapter if load_rails?
     end
 
     # Loads and validates the environment like {#load}, without starting to process, and returns as problems what
@@ -101,6 +102,7 @@ module Shoryuken
       validate_logfile
       load_queues_and_workers
       validate_polling_strategies
+      validate_active_job_adapter if load_rails?
 
       return ['No queues supplied'] if Shoryuken.ungrouped_queues.empty?
 
@@ -354,6 +356,31 @@ module Shoryuken
     rescue StandardError => e
       Shoryuken.logger.debug do
         "Skipped the ActiveRecord connection pool check: #{e.class}: #{e.message.lines.map(&:strip).join(' ')}"
+      end
+    end
+
+    # Warns when Active Job is loaded but its queue adapter is not Shoryuken, so retry_on retries, continuation
+    # resumes and jobs enqueued from a job go to another backend instead of SQS. A new Rails 8 app writes
+    # config.active_job.queue_adapter = :solid_queue into config/environments/production.rb, which overrides an
+    # adapter set in config/application.rb. It reads the adapter without connecting; when it cannot, it logs why at
+    # debug level and skips the check
+    #
+    # @return [void]
+    def validate_active_job_adapter
+      return unless Shoryuken.active_job?
+
+      adapter = ::ActiveJob::Base.queue_adapter
+      return if adapter.is_a?(::ActiveJob::QueueAdapters::ShoryukenAdapter)
+
+      Shoryuken.logger.warn do
+        "Active Job uses #{adapter.class.name}, not the Shoryuken adapter: retry_on retries, continuation resumes " \
+          'and jobs enqueued from jobs will not go to SQS. Check ' \
+          "config/environments/#{::Rails.env}.rb, where a new Rails 8 app sets config.active_job.queue_adapter " \
+          'to :solid_queue'
+      end
+    rescue StandardError => e
+      Shoryuken.logger.debug do
+        "Skipped the Active Job adapter check: #{e.class}: #{e.message.lines.map(&:strip).join(' ')}"
       end
     end
 
