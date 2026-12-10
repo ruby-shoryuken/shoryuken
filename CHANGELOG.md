@@ -1,5 +1,11 @@
 ## [Unreleased]
 
+- Docs: the wiki documents the `aws-sdk-core` retry mode change
+  - `aws-sdk-core` >= 3.267.0 defaults to `retry_mode: standard`; Shoryuken does not override it, so updating the
+    AWS gems changes how failed SQS calls are retried
+  - See [Retries of the AWS SDK](https://github.com/ruby-shoryuken/shoryuken/wiki/Configure-the-AWS-Client#retries-of-the-aws-sdk)
+    for what changes and how to set `retry_mode` or `max_attempts`
+
 - Fix: `Shoryuken::Queue#send_messages` runs the client middleware for each message of the batch, so Active Job
   `perform_all_later` runs it too
   - Batch sends skipped the client middleware: a middleware that adds message attributes (such as a tracing context)
