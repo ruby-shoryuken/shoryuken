@@ -21,6 +21,10 @@ module Shoryuken
     # Maximum delay in seconds SQS accepts for a message
     MAX_DELAY_SECONDS       = 900
 
+    # Maximum total size in bytes SQS accepts for the messages of one batch
+    # @see https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/quotas-messages.html
+    MAX_BATCH_BYTES         = 1024 * 1024
+
     private_constant :MAX_DELAY_SECONDS
 
     class << self
@@ -34,6 +38,21 @@ module Shoryuken
         raise Errors::InvalidDelayError, 'The maximum allowed delay is 15 minutes' if delay > MAX_DELAY_SECONDS
 
         [delay, 0].max
+      end
+
+      # Calculates the size SQS counts for a message: its body and its attribute names, types and values
+      #
+      # @param entry [Hash] the message or batch entry, with the body as a String
+      # @return [Integer] the size in bytes
+      def message_size(entry)
+        size = entry[:message_body].to_s.bytesize
+
+        (entry[:message_attributes] || {}).each do |name, value|
+          size += name.to_s.bytesize + value[:data_type].to_s.bytesize
+          size += (value[:string_value] || value[:binary_value]).to_s.bytesize
+        end
+
+        size
       end
     end
 
@@ -108,11 +127,20 @@ module Shoryuken
 
     # Sends multiple messages to the queue in batch
     #
+    # The client middleware runs for each entry on its own, before the batch request. An entry whose middleware does not
+    # yield is left out of the batch.
+    #
     # @param options [Hash, Array] batch options or array of message bodies/hashes
     # @option options [Array<Hash>] :entries message entries to send
     # @return [Aws::SQS::Types::SendMessageBatchResult] the batch send result
     def send_messages(options)
-      response = client.send_message_batch(sanitize_messages!(options).merge(queue_url: url))
+      options = sanitize_messages!(options)
+
+      response = if Shoryuken.client_middleware.entries.empty?
+                   client.send_message_batch(options.merge(queue_url: url))
+                 else
+                   send_messages_with_client_middleware(options)
+                 end
 
       log_failed_sends(response)
 
@@ -159,6 +187,91 @@ module Shoryuken
     end
 
     private
+
+    # Runs the client middleware for each entry, then sends the entries whose middleware yielded. Entries the middleware
+    # grew over the SQS batch size limit are sent in more requests; when a later request raises, its entries are reported
+    # as failed.
+    #
+    # @param options [Hash] the sanitized batch options
+    # @option options [Array<Hash>] :entries the sanitized message entries
+    # @return [Aws::SQS::Types::SendMessageBatchResult] the batch send result, empty when no middleware yielded
+    def send_messages_with_client_middleware(options)
+      entries = options[:entries].filter_map { |entry| invoke_client_middleware(entry) }
+
+      responses = []
+
+      batches_within_size(entries).each do |batch|
+        responses << client.send_message_batch(options.merge(queue_url: url, entries: batch))
+      rescue StandardError => e
+        # Earlier requests were sent: report this one as failed instead of losing their results
+        raise if responses.empty?
+
+        responses << failed_send_result(batch, e)
+      end
+
+      return responses.first if responses.size == 1
+
+      Aws::SQS::Types::SendMessageBatchResult.new(
+        successful: responses.flat_map(&:successful),
+        failed: responses.flat_map(&:failed)
+      )
+    end
+
+    # Builds a batch result that reports every entry of a request as failed with the error the request raised
+    #
+    # @param batch [Array<Hash>] the entries of the request
+    # @param error [StandardError] the error the request raised
+    # @return [Aws::SQS::Types::SendMessageBatchResult] the result with all entries failed
+    def failed_send_result(batch, error)
+      failed = batch.map do |entry|
+        Aws::SQS::Types::BatchResultErrorEntry.new(
+          id: entry[:id],
+          code: error.class.name,
+          message: error.message,
+          sender_fault: false
+        )
+      end
+
+      Aws::SQS::Types::SendMessageBatchResult.new(successful: [], failed: failed)
+    end
+
+    # Runs the client middleware for one batch entry, on its own, with the entry and queue_url
+    #
+    # @param entry [Hash] the sanitized batch entry
+    # @return [Hash, nil] the entry as the middleware left it, without queue_url, or nil when the middleware did not yield
+    def invoke_client_middleware(entry)
+      params = entry.merge(queue_url: url)
+      sent = nil
+
+      Shoryuken.client_middleware.invoke(params) do
+        sent = params.except(:queue_url)
+      end
+
+      sent
+    end
+
+    # Splits batch entries into consecutive batches of at most MAX_BATCH_BYTES each
+    #
+    # @param entries [Array<Hash>] the batch entries
+    # @return [Array<Array<Hash>>] the batches, none when there are no entries
+    def batches_within_size(entries)
+      batches = []
+      batch_bytes = 0
+
+      entries.each do |entry|
+        bytes = self.class.message_size(entry)
+
+        if batches.empty? || batch_bytes + bytes > MAX_BATCH_BYTES
+          batches << []
+          batch_bytes = 0
+        end
+
+        batches.last << entry
+        batch_bytes += bytes
+      end
+
+      batches
+    end
 
     # Logs any per-entry failures from a batch send. SQS reports these in response.failed (throttling, oversize/malformed
     # entries, or a same-batch duplicate message_deduplication_id) rather than raising, so without this they are silently
@@ -243,7 +356,7 @@ module Shoryuken
       end
 
       set_by_name(name_or_url_or_arn)
-    rescue Aws::Errors::NoSuchEndpointError, Aws::SQS::Errors::NonExistentQueue
+    rescue Aws::Errors::NoSuchEndpointError, Aws::SQS::Errors::NonExistentQueue, Aws::SQS::Errors::QueueDoesNotExist
       raise Errors::QueueNotFoundError, "The specified queue #{name_or_url_or_arn} does not exist."
     end
 
