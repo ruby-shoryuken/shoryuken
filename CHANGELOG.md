@@ -1,5 +1,10 @@
 ## [Unreleased]
 
+- Fix: `shoryuken check` rejects a config whose `default` group inherits an unknown global `polling_strategy`
+  - The `default` group added with `Shoryuken.add_group('default')` without its own `polling_strategy` uses the
+    global one; `check` and `start` now fail with the `polling_strategy` key-path `[FAIL]` and exit 1, the same
+    form as any other unknown strategy name
+
 - Fix: `Shoryuken::Queue#send_messages` runs the client middleware for each message of the batch, so Active Job
   `perform_all_later` runs it too
   - Batch sends skipped the client middleware: a middleware that adds message attributes (such as a tracing context)
