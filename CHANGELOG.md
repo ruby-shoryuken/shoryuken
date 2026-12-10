@@ -1,5 +1,33 @@
 ## [Unreleased]
 
+- Fix: `Shoryuken::Queue#send_messages` runs the client middleware for each message of the batch, so Active Job
+  `perform_all_later` runs it too
+  - Batch sends skipped the client middleware: a middleware that adds message attributes (such as a tracing context)
+    did not run for them
+  - The middleware gets the batch entry with `queue_url` and runs for each message on its own, before the batch
+    request. A message whose middleware does not yield is left out of the batch; when none yields, no request is sent
+    and the result is empty. Messages the middleware grows over the 1 MiB batch limit are sent in more requests; when
+    a later one of them raises, its messages are reported in `failed` and the sent ones are kept
+
+- Fix: `Shoryuken::ActiveJob::CurrentAttributes` applies only the declared attributes of a persisted class when a job
+  runs, and skips every other key of its message entry
+  - It used to call any public class-level writer the class responds to
+  - When resetting a class after a job raises (for example in a `before_reset` callback), its attributes are set to
+    their defaults, so the next job on the same thread does not run with the values of that job. The warning names
+    the class as before
+
+- Fix: daemon mode checks the merged options (config file and CLI) and reports startup errors before it forks
+  - `daemon: true` in the config file without a `logfile` makes `shoryuken check` fail and `shoryuken start` exit 1;
+    `start` exited 0 and the daemon crashed with a `TypeError`
+  - A `logfile` in the config file with `-d` on the CLI is accepted; it failed with `You should set a logfile if you're
+    going to daemonize`
+  - `start -d` prints `[FAIL] <message> (<error class>)` to stderr and exits 1 in the launching process on an invalid
+    option value and, when there is nothing to require (`-r`), on a missing queue or an unknown `polling_strategy`; it
+    exited 0 and the error went only to the logfile
+
+- Fix: the process removes its pidfile (`-P`, `pidfile:`) when it exits, if the file still holds its pid; a stopped or
+  failed process left a dead pid in it
+
 - Fix: an exception handler that raises no longer stops the others: Shoryuken logs its error, calls the next handlers
   and re-raises the job error
   - Before, the remaining handlers were skipped and the job error was replaced by the handler's error
@@ -236,6 +264,13 @@
 
 - Fix: A missing queue reported by SQS as `QueueDoesNotExist` (the error the current SQS JSON protocol raises) now
   gets the same "queue(s) do not exist" error on startup as `NonExistentQueue`, instead of the raw SQS error
+
+- Fix: `Shoryuken::Client.queues`, a raw worker `perform_async`, `perform_in` and `perform_at`, and ActiveJob
+  `perform_later` and `perform_all_later` raise `Shoryuken::Errors::QueueNotFoundError` for a missing queue reported
+  by SQS as `QueueDoesNotExist`, as for `NonExistentQueue`
+  - They raised the raw `Aws::SQS::Errors::QueueDoesNotExist`, the error of the current SQS JSON protocol and of
+    ElasticMQ, for a queue given by name, URL or ARN
+  - Code that rescued `Aws::SQS::Errors::QueueDoesNotExist` should rescue `Shoryuken::Errors::QueueNotFoundError`
 
 - Breaking: `shoryuken` exits with status 1 on an unknown command, an unknown option or an extra argument
   - Thor printed the error and exited with status 0, for `start`, `version` and the `sqs` subcommands, so scripts and
