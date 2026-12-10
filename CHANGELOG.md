@@ -464,7 +464,7 @@
 - Fix: `Queue#send_messages` now logs every entry that failed in a batch send (mensfeld)
   - SQS reports a failed entry (e.g. throttling, an oversize or malformed entry) in the response instead of
     raising, and it was dropped with no log, also for jobs enqueued with `ActiveJob.perform_all_later`
-  - The response is still returned unchanged
+  - Each failure is now logged as an error. The response is still returned unchanged
 
 ## [7.0.3] - 2026-07-10
 
@@ -537,8 +537,8 @@
 
 - Fix: `auto_visibility_timeout` no longer fails every message when the queue's visibility timeout is 5 seconds or less (mensfeld)
   - An `ArgumentError` was raised before the worker ran
-  - The visibility is now extended after half the timeout. With a timeout of 0 or less, a warning is logged and
-    the visibility is not extended. The worker runs in both cases
+  - For such timeouts the visibility is now extended after half the timeout. With a timeout of 0 or less, a warning
+    is logged and the visibility is not extended. The worker runs in both cases
 
 - Fix: `shoryuken sqs requeue` and `mv` no longer crash on a message attribute with no string or binary value (mensfeld)
   - Such an attribute (e.g. a list-type attribute) raised a `TypeError` and aborted the whole batch
