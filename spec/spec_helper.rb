@@ -114,10 +114,16 @@ RSpec.configure do |config|
 
     Shoryuken.options[:polling_strategy] = nil
 
-    Shoryuken.options[:exception_handlers] = []
+    Shoryuken.exception_handlers = [Shoryuken::DefaultExceptionHandler]
+    Shoryuken.start_callback = nil
+    Shoryuken.stop_callback = nil
+    # fresh arrays, so handlers an example appends never reach DEFAULTS
+    Shoryuken.options[:lifecycle_events] = Shoryuken::Options::DEFAULTS[:lifecycle_events].transform_values(&:dup)
 
     Shoryuken.worker_executor = Shoryuken::Worker::DefaultExecutor
 
+    # nil makes the reader rebuild the default worker options instead of duplicating them here
+    Shoryuken.default_worker_options = nil
     TestWorker.get_shoryuken_options.clear
     TestWorker.get_shoryuken_options['queue'] = 'default'
 
