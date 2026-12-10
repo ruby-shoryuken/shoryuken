@@ -53,6 +53,10 @@ module Shoryuken
     # Class methods added to classes that include Shoryuken::Worker.
     # Provides methods for configuring the worker, enqueueing jobs, and managing middleware.
     module ClassMethods
+      # Cached String-keyed view of the global default worker options
+      DefaultsView = Struct.new(:source, :key_count, :symbol_keys, :fingerprint, :view)
+      private_constant :DefaultsView
+
       # Enqueues a job to be processed asynchronously by a Shoryuken worker.
       #
       # @param body [Object] The job payload that will be passed to the worker's perform method
@@ -335,10 +339,6 @@ module Shoryuken
       end
 
       private
-
-      # Cache of the defaults' String-keyed view: source Hash, entry count, whether it holds Symbol
-      # keys, the last `Hash#hash` of the source and the view built from it.
-      DefaultsView = Struct.new(:source, :key_count, :symbol_keys, :fingerprint, :view) # :nodoc:
 
       # The global default worker options with String keys. In-place writes to the defaults Hash must apply, so each
       # read validates the cached String-keyed view against the live Hash; rebuilding the view per read measured
