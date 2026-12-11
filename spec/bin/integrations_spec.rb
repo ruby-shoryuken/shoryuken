@@ -13,6 +13,13 @@ RSpec.describe IntegrationRunner do
       expect(runner.filters).to eq(%w[fifo])
     end
 
+    it 'keeps a filter that contains -j' do
+      runner = described_class.new(%w[worker-jobs])
+
+      expect(runner.jobs).to eq(2)
+      expect(runner.filters).to eq(%w[worker-jobs])
+    end
+
     [%w[-j 5], %w[--jobs 5], %w[-j5], %w[-j=5], %w[--jobs=5]].each do |option|
       it "takes the count from #{option.join(' ')}" do
         runner = described_class.new([*option, 'fifo', 'retry'])
