@@ -10,6 +10,7 @@
 #   bin/integrations batch retry        # Run tests matching 'batch' OR 'retry'
 #   bin/integrations -v fifo            # Run with verbose output
 #   bin/integrations -j 1               # Run one spec at a time (default: one per CPU)
+#   bin/integrations -j4 fifo           # Run 4 specs at a time
 
 require 'English'
 require 'bundler'
@@ -22,6 +23,12 @@ SPEC_DIR = File.expand_path('../spec/integration', __dir__)
 ROOT_DIR = File.expand_path('..', __dir__)
 
 class IntegrationRunner
+  # -j N, -jN, -j=N, --jobs N and --jobs=N
+  JOBS_OPTION = /\A(?:-j|--jobs)(?:=?(.+))?\z/
+  private_constant :JOBS_OPTION
+
+  attr_reader :jobs, :filters
+
   def initialize(args)
     @verbose = args.delete('-v') || args.delete('--verbose')
     @jobs = parse_jobs(args)
@@ -50,11 +57,10 @@ class IntegrationRunner
   private
 
   def parse_jobs(args)
-    index = args.index('-j') || args.index('--jobs')
+    index = args.index { |arg| arg.match?(JOBS_OPTION) }
     return Etc.nprocessors unless index
 
-    value = args.delete_at(index + 1)
-    args.delete_at(index)
+    value = args.delete_at(index)[JOBS_OPTION, 1] || args.delete_at(index)
     abort('-j needs a positive number of parallel specs') unless value&.match?(/\A[1-9]\d*\z/)
 
     Integer(value)
