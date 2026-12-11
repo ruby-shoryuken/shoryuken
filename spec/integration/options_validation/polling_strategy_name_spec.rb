@@ -8,8 +8,10 @@
 # `start` prints `[FAIL]` to stderr with the message and the error class
 # (InvalidPollingStrategyError, an InvalidConfigurationError) without a
 # backtrace and exits 1 before it starts; the message waiting in the queue is
-# not processed. A global name is used only by the default group, so without
-# top-level queues it is not checked and `start` processes as before.
+# not processed. A global name is used only by the default group: without
+# top-level queues it is rejected only when a `-r` file adds that group with
+# `add_group`; with no default group at all it is unused and `start` processes
+# as before.
 #
 # It used to pass `check` with "Configuration OK" and fail only when the
 # launcher built the managers.
@@ -47,10 +49,14 @@ def expect_start_rejected(dir, boot_file, config, key)
   refute(stdout.include?('Starting'), "the process must not start, got: #{stdout}")
 end
 
-def write_boot_file(dir, queue, marker)
+def write_boot_file(dir, queue, marker, group: nil, strategy: nil)
   boot_file = File.join(dir, 'boot.rb')
+  own = strategy ? ", polling_strategy: '#{strategy}'" : ''
+  registration =
+    group ? "Shoryuken.add_group('#{group}', 1#{own})\nShoryuken.add_queue('#{queue}', 1, '#{group}')\n\n" : ''
+
   File.write(boot_file, <<~RUBY)
-    class RequiredFileStrategy < Shoryuken::Polling::WeightedRoundRobin
+    #{registration}class RequiredFileStrategy < Shoryuken::Polling::WeightedRoundRobin
     end
 
     class PollingStrategyNameWorker
@@ -100,5 +106,36 @@ with_queue_and_dir do |queue, dir|
   status, output = run_shoryuken_until('-C', write_config(dir, config), '-r', boot_file) { File.exist?(marker) }
 
   assert(status.success?, "an unused global name must not stop the process, got #{status.inspect}: #{output}")
+  assert(File.exist?(marker), "the message must be processed, got: #{output}")
+end
+
+with_queue_and_dir do |queue, dir|
+  marker = File.join(dir, 'inherited_processed')
+  boot_file = write_boot_file(dir, queue, marker, group: 'default')
+
+  Shoryuken::Client.queues(queue).send_message(message_body: 'must not be processed')
+
+  # --- a global name inherited by a default group added with add_group in a -r file ---
+  config = "polling_strategy: NoSuchStrategy\n"
+  expect_check_rejected(dir, boot_file, config, 'polling_strategy')
+  expect_start_rejected(dir, boot_file, config, 'polling_strategy')
+
+  refute(File.exist?(marker), 'no message must be processed')
+  assert_equal(1, queue_size(queue), 'the message must still be in the queue')
+
+  status, output = run_shoryuken_command_until_exit(
+    'check', '-C', write_config(dir, "polling_strategy: StrictPriority\n"), '-r', boot_file
+  )
+  assert_equal(0, status.exitstatus, "a defined global strategy must be accepted, got: #{output}")
+  assert_includes(output, 'Configuration OK')
+
+  # --- a default group with its own strategy ignores the bad global name ---
+  own_boot = write_boot_file(dir, queue, marker, group: 'default', strategy: 'StrictPriority')
+  status, output = run_shoryuken_command_until_exit('check', '-C', write_config(dir, config), '-r', own_boot)
+  assert_equal(0, status.exitstatus, "the group's own strategy must be accepted, got: #{output}")
+  assert_includes(output, 'Configuration OK')
+
+  status, output = run_shoryuken_until('-C', write_config(dir, config), '-r', own_boot) { File.exist?(marker) }
+  assert(status.success?, "the own strategy must let the process start, got #{status.inspect}: #{output}")
   assert(File.exist?(marker), "the message must be processed, got: #{output}")
 end

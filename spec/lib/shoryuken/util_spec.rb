@@ -52,10 +52,6 @@ describe 'Shoryuken::Util' do
     let(:callback_without_options) { proc { value_holder.value = :without_options } }
     let(:callback_with_options) { proc { |options| value_holder.value = [:with_options, options] } }
 
-    after :all do
-      Shoryuken.options[:lifecycle_events].delete(:some_event)
-    end
-
     it 'triggers callbacks that do not accept arguments' do
       Shoryuken.options[:lifecycle_events][:some_event] = [callback_without_options]
 

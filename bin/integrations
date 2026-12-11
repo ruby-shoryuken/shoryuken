@@ -9,9 +9,12 @@
 #   bin/integrations rails/rails_80     # Run Rails 8.0 tests
 #   bin/integrations batch retry        # Run tests matching 'batch' OR 'retry'
 #   bin/integrations -v fifo            # Run with verbose output
+#   bin/integrations -j 1               # Run one spec at a time (default: one per CPU)
+#   bin/integrations -j4 fifo           # Run 4 specs at a time
 
 require 'English'
 require 'bundler'
+require 'etc'
 require 'fileutils'
 require 'timeout'
 
@@ -20,9 +23,19 @@ SPEC_DIR = File.expand_path('../spec/integration', __dir__)
 ROOT_DIR = File.expand_path('..', __dir__)
 
 class IntegrationRunner
+  # -j N, -jN, -j=N, --jobs N and --jobs=N
+  JOBS_OPTION = /\A(?:-j|--jobs)(?:=?(.+))?\z/
+  private_constant :JOBS_OPTION
+
+  attr_reader :jobs, :filters
+
   def initialize(args)
     @verbose = args.delete('-v') || args.delete('--verbose')
+    @jobs = parse_jobs(args)
     @filters = args.reject { |a| a.start_with?('-') }
+    # Bundler.with_unbundled_env swaps the global ENV, which races between worker threads
+    @unbundled_env = Bundler.unbundled_env
+    @output_mutex = Mutex.new
   end
 
   def run
@@ -42,6 +55,16 @@ class IntegrationRunner
   end
 
   private
+
+  def parse_jobs(args)
+    index = args.index { |arg| arg.match?(JOBS_OPTION) }
+    return Etc.nprocessors unless index
+
+    value = args.delete_at(index)[JOBS_OPTION, 1] || args.delete_at(index)
+    abort('-j needs a positive number of parallel specs') unless value&.match?(/\A[1-9]\d*\z/)
+
+    Integer(value)
+  end
 
   def find_specs
     paths = Dir.glob(File.join(SPEC_DIR, '**/*_spec.rb')).reject do |path|
@@ -73,26 +96,53 @@ class IntegrationRunner
   end
 
   def run_specs(specs)
+    @install_locks = specs.to_h { |spec| [spec[:gemfile], Mutex.new] }
+    @installed = {}
+    queue = Queue.new
+    schedule(specs).each_with_index { |spec, idx| queue << [spec, "[#{idx + 1}/#{specs.size}]"] }
+    queue.close
     results = []
 
-    specs.each_with_index do |spec, idx|
-      prefix = "[#{idx + 1}/#{specs.size}]"
-      puts "#{prefix} RUNNING  #{spec[:name]}"
-      $stdout.flush
+    workers = Array.new([@jobs, specs.size].min) do
+      Thread.new do
+        while (spec, prefix = queue.pop)
+          print_line("#{prefix} RUNNING  #{spec[:name]}")
+          result = run_spec(spec)
 
-      result = run_spec(spec)
-      results << result
+          elapsed = result[:duration] ? format('%.1fs', result[:duration]) : '?'
+          status  = if result[:skipped] then 'SKIPPED'
+                    elsif result[:success] then 'OK     '
+                    else                       'FAILED '
+                    end
+          @output_mutex.synchronize { results << result }
+          print_line("#{prefix} #{status} #{spec[:name]} (#{elapsed})")
+        end
+      end
+    end
+    workers.each(&:join)
 
-      elapsed = result[:duration] ? format('%.1fs', result[:duration]) : '?'
-      status  = if result[:skipped] then 'SKIPPED'
-                elsif result[:success] then 'OK     '
-                else                       'FAILED '
-                end
-      puts "#{prefix} #{status} #{spec[:name]} (#{elapsed})"
+    results.sort_by { |result| result[:spec][:relative_path] }
+  end
+
+  # A scenario Gemfile's bundle install compiles native gems, which takes minutes on a Ruby
+  # without precompiled gems (previews), so the first spec of each starts before the others
+  # and the rest of its specs run last instead of waiting for that install
+  def schedule(specs)
+    local, shared = specs.partition { |spec| local_gemfile?(spec) }
+    firsts = local.uniq { |spec| spec[:gemfile] }
+
+    firsts + shared + (local - firsts)
+  end
+
+  def local_gemfile?(spec)
+    spec[:gemfile] != File.join(ROOT_DIR, 'Gemfile')
+  end
+
+  def print_line(line)
+    @output_mutex.synchronize do
+      puts line
       $stdout.flush
     end
-
-    results
   end
 
   def run_spec(spec)
@@ -104,9 +154,9 @@ class IntegrationRunner
     }
 
     # Install dependencies if using a local Gemfile
-    uses_local_gemfile = spec[:gemfile] != File.join(ROOT_DIR, 'Gemfile')
+    uses_local_gemfile = local_gemfile?(spec)
     if uses_local_gemfile
-      install_result = install_bundle(spec)
+      install_result = @install_locks[spec[:gemfile]].synchronize { install_bundle(spec) }
       unless install_result[:success]
         # Skip test if bundle install fails (e.g., gems not available in CI)
         return {
@@ -139,55 +189,56 @@ class IntegrationRunner
     output = []
     start_time = Time.now
 
-    Bundler.with_unbundled_env do
-      # Use non-block popen so we control when waitpid runs.  The block form
-      # calls io.close (which calls waitpid internally) as part of its own
-      # ensure, so if the child is still running when Timeout::Error fires,
-      # io.close blocks indefinitely before we can rescue the error.
-      io = IO.popen(env, cmd, chdir: spec[:directory], err: %i[child out])
-      timed_out = false
+    # Use non-block popen so we control when waitpid runs.  The block form
+    # calls io.close (which calls waitpid internally) as part of its own
+    # ensure, so if the child is still running when Timeout::Error fires,
+    # io.close blocks indefinitely before we can rescue the error.
+    io = IO.popen(
+      @unbundled_env.merge(env), cmd,
+      unsetenv_others: true, chdir: spec[:directory], err: %i[child out]
+    )
+    timed_out = false
 
+    begin
+      Timeout.timeout(TIMEOUT) do
+        io.each_line { |line| output << line }
+      end
+    rescue Timeout::Error
+      timed_out = true
+    ensure
+      # Kill before closing: io.close calls waitpid, which blocks if the
+      # child is still alive.  Sending SIGKILL first guarantees the child
+      # exits promptly so waitpid (inside io.close) returns immediately.
       begin
-        Timeout.timeout(TIMEOUT) do
-          io.each_line { |line| output << line }
-        end
-      rescue Timeout::Error
-        timed_out = true
-      ensure
-        # Kill before closing: io.close calls waitpid, which blocks if the
-        # child is still alive.  Sending SIGKILL first guarantees the child
-        # exits promptly so waitpid (inside io.close) returns immediately.
-        begin
-          Process.kill('KILL', io.pid)
-        rescue Errno::ESRCH
-          # Child already exited on its own — nothing to kill
-        end
-        io.close rescue nil
+        Process.kill('KILL', io.pid)
+      rescue Errno::ESRCH
+        # Child already exited on its own — nothing to kill
       end
+      io.close rescue nil
+    end
 
-      if timed_out
-        {
-          spec: spec,
-          success: false,
-          exit_code: -1,
-          error: 'Timeout',
-          duration: Time.now - start_time,
-          output: output.join
-        }
-      else
-        {
-          spec: spec,
-          success: $CHILD_STATUS.success?,
-          exit_code: $CHILD_STATUS.exitstatus,
-          duration: Time.now - start_time,
-          output: output.join
-        }
-      end
+    if timed_out
+      {
+        spec: spec,
+        success: false,
+        exit_code: -1,
+        error: 'Timeout',
+        duration: Time.now - start_time,
+        output: output.join
+      }
+    else
+      {
+        spec: spec,
+        success: $CHILD_STATUS.success?,
+        exit_code: $CHILD_STATUS.exitstatus,
+        duration: Time.now - start_time,
+        output: output.join
+      }
     end
   end
 
   def install_bundle(spec)
-    return { success: true } if @bundle_installed&.include?(spec[:gemfile])
+    return { success: true } if @installed[spec[:gemfile]]
 
     output = []
 
@@ -218,8 +269,7 @@ class IntegrationRunner
       io.each_line { |line| output << line }
     end
 
-    @bundle_installed ||= []
-    @bundle_installed << spec[:gemfile] if $CHILD_STATUS.success?
+    @installed[spec[:gemfile]] = true if $CHILD_STATUS.success?
 
     {
       spec: spec,
