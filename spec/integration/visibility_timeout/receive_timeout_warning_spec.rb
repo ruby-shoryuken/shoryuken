@@ -42,7 +42,6 @@ poll_queues_until(timeout: 30) { DT[:done].size >= 1 }
 
 warnings = log.string.scan(/exceeded the visibility timeout by (\d+(?:\.\d+)?) ms/)
 assert(warnings.size >= 1, "the 6s job must warn against the 4s receive-time timeout, got: #{log.string}")
-# Against the 30s queue attribute a 6s job never warns; against the 4s receive timeout it exceeds by ~2s
 exceeded = warnings.map { |ms| ms.first.to_f }
 assert(
   exceeded.all? { |ms| ms > 1_000 && ms < 5_000 },

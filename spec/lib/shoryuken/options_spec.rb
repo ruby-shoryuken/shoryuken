@@ -63,9 +63,8 @@ RSpec.describe Shoryuken::Options do
 
   describe '#queue_group' do
     before do
-      Shoryuken.groups.clear
-      Shoryuken.add_group('group1', 5)
-      Shoryuken.add_group('group2', 5)
+      subject.add_group('group1', 5)
+      subject.add_group('group2', 5)
     end
 
     it 'returns the group of a queue and nil for a queue in no group' do

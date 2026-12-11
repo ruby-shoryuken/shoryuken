@@ -103,7 +103,7 @@ module Shoryuken
       concurrency ||= options[:concurrency]
       delay ||= options[:delay]
 
-      # before the ||= so the method still returns the group Hash
+      # the ||= must stay the last expression: it is add_group's return value
       @queue_group_index = nil
       groups[group] ||= {
         concurrency: concurrency,
@@ -217,15 +217,23 @@ module Shoryuken
     # @param group [String, nil] the group the queue is fetched by
     # @return [Hash] a copy of the options, empty when none are set
     def receive_message_opts_for(queue, group)
-      options = sqs_client_receive_message_opts[queue]
-      options ||= sqs_client_receive_message_opts[group]
-
-      options.to_h.dup
+      receive_message_opts_raw(queue, group).to_h.dup
     end
 
-    # Returns the name of the group a queue belongs to. Groups are fixed after boot, so the queue to group index
-    # is built once and reused: this runs once per message. add_group and add_queue drop the index; a group that
-    # disappeared with the queue still mapped to it (a direct `Shoryuken.groups` mutation) also rebuilds it.
+    # Returns the receive message options that apply to a queue: its own options, else the options of the
+    # given group. Does not copy the result.
+    #
+    # @api private
+    # @param queue [String] the queue name
+    # @param group [String, nil] the group whose options apply when the queue has none
+    # @return [Hash, nil] the options, nil when neither the queue nor the group has any
+    def receive_message_opts_raw(queue, group)
+      opts = sqs_client_receive_message_opts
+      opts[queue] || opts[group]
+    end
+
+    # Returns the name of the group a queue belongs to. The queue to group index is built once and reused:
+    # this runs once per message and groups are fixed after boot.
     #
     # @api private
     # @param queue [String] the queue name
@@ -411,8 +419,7 @@ module Shoryuken
 
     private
 
-    # Builds the queue to group index from the current groups; the first group holding a queue wins, like a
-    # first match over the groups
+    # Builds the queue to group index from the current groups
     #
     # @return [Hash{String => String}] the group name of each queued queue
     def build_queue_group_index

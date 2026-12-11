@@ -69,6 +69,7 @@ module Shoryuken
     :sqs_client_receive_message_opts,
     :sqs_client_receive_message_opts=,
     :receive_message_opts_for,
+    :receive_message_opts_raw,
     :queue_group,
     :exception_handlers,
     :exception_handlers=,
