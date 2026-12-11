@@ -14,8 +14,6 @@ Metrics/BlockLength:
     - method_call
   Exclude:
     - 'bin/integrations'
-    # Thor's no_commands block holds the private helpers of the sqs commands
-    - 'bin/cli/sqs.rb'
     # shoryuken_class_attribute defines each attribute's readers and writers in one block
     - 'lib/shoryuken/worker.rb'
     # The global before hook resets all shared state in one block
