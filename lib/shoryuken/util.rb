@@ -85,18 +85,10 @@ module Shoryuken
       options = opts[queue]
       # Scanning the groups per message only pays off when some receive option can carry a visibility_timeout
       if options.nil? && !opts.empty? && opts.any? { |_name, o| o && o[:visibility_timeout] }
-        options = opts[queue_group(queue)]
+        options = opts[Shoryuken.queue_group(queue)]
       end
 
       (options && options[:visibility_timeout]) || Shoryuken::Client.queues(queue).visibility_timeout
-    end
-
-    # Finds the group a queue belongs to, whose receive options apply when the queue has none of its own
-    #
-    # @param queue [String] the queue name
-    # @return [String, nil] the name of the group the queue belongs to
-    def queue_group(queue)
-      Shoryuken.groups.find { |_group, options| options[:queues].include?(queue) }&.first
     end
   end
 end

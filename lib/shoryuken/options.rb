@@ -109,6 +109,7 @@ module Shoryuken
         polling_strategy: polling_strategy,
         queues: []
       }
+      @queue_group_index = nil
     end
 
     # Adds a queue to a processing group with the specified weight
@@ -121,6 +122,7 @@ module Shoryuken
       weight.times do
         groups[group][:queues] << queue
       end
+      @queue_group_index = nil
     end
 
     # Returns all queues from all groups
@@ -218,6 +220,22 @@ module Shoryuken
       options ||= sqs_client_receive_message_opts[group]
 
       options.to_h.dup
+    end
+
+    # Returns the name of the group a queue belongs to. Groups are fixed after boot, so the queue to group index
+    # is built once and reused: this runs once per message. add_group and add_queue drop the index; a group that
+    # disappeared with the queue still mapped to it (a direct `Shoryuken.groups` mutation) also rebuilds it.
+    #
+    # @api private
+    # @param queue [String] the queue name
+    # @return [String, nil] the name of the group the queue belongs to
+    def queue_group(queue)
+      index = @queue_group_index ||= build_queue_group_index
+      name = index[queue]
+      return name if name.nil? || groups.key?(name)
+
+      @queue_group_index = build_queue_group_index
+      @queue_group_index[queue]
     end
 
     # Returns the global options hash
@@ -391,6 +409,16 @@ module Shoryuken
     end
 
     private
+
+    # Builds the queue to group index from the current groups; the first group holding a queue wins, like a
+    # first match over the groups
+    #
+    # @return [Hash{String => String}] the group name of each queued queue
+    def build_queue_group_index
+      groups.each_with_object({}) do |(group, options), index|
+        options[:queues].each { |queue| index[queue] ||= group }
+      end
+    end
 
     # Returns the path of config/shoryuken.yml under the Rails root when Rails is loaded, else under the current
     # directory

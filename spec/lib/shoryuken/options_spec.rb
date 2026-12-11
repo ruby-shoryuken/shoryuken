@@ -54,6 +54,45 @@ RSpec.describe Shoryuken::Options do
     end
   end
 
+  describe '#queue_group' do
+    before do
+      Shoryuken.groups.clear
+      Shoryuken.add_group('group1', 5)
+      Shoryuken.add_group('group2', 5)
+    end
+
+    it 'returns the group of a queue and nil for a queue in no group' do
+      subject.add_queue('queue1', 1, 'group1')
+
+      expect(subject.queue_group('queue1')).to eq('group1')
+      expect(subject.queue_group('other')).to be_nil
+    end
+
+    it 'rebuilds the index when a queue joins a group after it was built' do
+      expect(subject.queue_group('queue1')).to be_nil
+
+      subject.add_queue('queue1', 1, 'group1')
+
+      expect(subject.queue_group('queue1')).to eq('group1')
+    end
+
+    it 'returns nil after the groups were cleared' do
+      subject.add_queue('queue1', 1, 'group1')
+      expect(subject.queue_group('queue1')).to eq('group1')
+
+      Shoryuken.groups.clear
+
+      expect(subject.queue_group('queue1')).to be_nil
+    end
+
+    it 'returns the first group holding the queue' do
+      subject.add_queue('queue1', 1, 'group2')
+      subject.add_queue('queue1', 1, 'group1')
+
+      expect(subject.queue_group('queue1')).to eq('group1')
+    end
+  end
+
   describe '.add_group with polling_strategy' do
     before do
       Shoryuken.groups.clear
