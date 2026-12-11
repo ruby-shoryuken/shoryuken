@@ -75,13 +75,20 @@ module Shoryuken
     private
 
     # Returns the visibility timeout that applies to a message of the queue: the receive-time visibility_timeout
-    # when it is set, else the queue's VisibilityTimeout attribute
+    # when it is set, else the queue's VisibilityTimeout attribute. Reads the receive options directly: this runs
+    # once per message, so it must not copy the options or scan the groups when nothing can apply.
     #
     # @param queue [String] the queue name
     # @return [Integer] the visibility timeout in seconds
     def message_visibility_timeout(queue)
-      Shoryuken.receive_message_opts_for(queue, queue_group(queue))[:visibility_timeout] ||
-        Shoryuken::Client.queues(queue).visibility_timeout
+      opts = Shoryuken.sqs_client_receive_message_opts
+      options = opts[queue]
+      # Scanning the groups per message only pays off when some receive option can carry a visibility_timeout
+      if options.nil? && !opts.empty? && opts.any? { |_name, o| o && o[:visibility_timeout] }
+        options = opts[queue_group(queue)]
+      end
+
+      (options && options[:visibility_timeout]) || Shoryuken::Client.queues(queue).visibility_timeout
     end
 
     # Finds the group a queue belongs to, whose receive options apply when the queue has none of its own
