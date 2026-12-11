@@ -75,6 +75,6 @@ with_queue_and_dir(attributes: { 'VisibilityTimeout' => '2' }) do |queue, _dir|
   assert(extensions['second'].any?, "'second' must be extended, got #{extensions}")
   assert(extensions['second'].all?(4), "'second' must be extended by the new 4s, got #{extensions}")
 
-  warnings = log.string.scan(/exceeded the visibility timeout by \d+(?:\.\d+)? ms/)
+  warnings = log.string.scan(/exceeded the (?:queue )?visibility timeout by \d+(?:\.\d+)? ms/)
   assert_equal(0, warnings.size, "auto_visibility_timeout jobs must not warn, got: #{log.string}")
 end
