@@ -1,14 +1,31 @@
 # frozen_string_literal: true
 
-RSpec.describe Shoryuken::DefaultWorkerRegistry do
-  class RegistryTestWorker
-    include Shoryuken::Worker
+require 'shoryuken/active_job/job_wrapper'
 
-    shoryuken_options queue: 'registry-test'
+class RegistryTestWorker
+  include Shoryuken::Worker
 
-    def perform(sqs_msg, body); end
+  shoryuken_options queue: 'registry-test'
+
+  def perform(sqs_msg, body); end
+end
+
+class RegistryUnregisteredWorker
+  include Shoryuken::Worker
+
+  def perform(sqs_msg, body); end
+end
+
+class RegistrySubclassWorker < RegistryTestWorker
+end
+
+class RegistryPlainClass
+  def initialize
+    raise 'RegistryPlainClass was instantiated'
   end
+end
 
+RSpec.describe Shoryuken::DefaultWorkerRegistry do
   subject do
     Shoryuken.worker_registry
   end
@@ -38,6 +55,20 @@ RSpec.describe Shoryuken::DefaultWorkerRegistry do
       registry.clear
 
       expect(registry.workers(queue)).to eq([])
+    end
+
+    it 'stops dispatching to the removed workers from the message attributes' do
+      registry = described_class.new
+      message = double(
+        Shoryuken::Message,
+        message_attributes: { 'shoryuken_class' => { string_value: 'RegistryTestWorker', data_type: 'String' } }
+      )
+
+      registry.register_worker('registry-test', RegistryTestWorker)
+      registry.clear
+      registry.register_worker('default', TestWorker)
+
+      expect(registry.fetch_worker('default', message)).to be_instance_of(TestWorker)
     end
   end
 
@@ -93,6 +124,109 @@ RSpec.describe Shoryuken::DefaultWorkerRegistry do
         it 'returns an instance of that worker' do
           message = build_message('default', RegistryTestWorker)
           expect(subject.fetch_worker('default', message)).to be_instance_of(RegistryTestWorker)
+        end
+      end
+
+      context 'the worker class is registered for another queue' do
+        it 'returns an instance of that worker' do
+          message = build_message('default', RegistryTestWorker)
+          expect(subject.fetch_worker('another-queue', message)).to be_instance_of(RegistryTestWorker)
+        end
+      end
+
+      context 'the worker class was redefined by a code reload' do
+        it 'returns an instance of the reloaded class' do
+          stub_const('RegistryTestWorker', Class.new { include Shoryuken::Worker })
+          message = build_message('default', 'RegistryTestWorker')
+
+          expect(subject.fetch_worker('default', message)).to be_instance_of(RegistryTestWorker)
+        end
+      end
+
+      context 'the worker class is not registered for any queue' do
+        it 'returns an instance of the worker registered for that queue' do
+          message = build_message('default', RegistryUnregisteredWorker)
+          expect(subject.fetch_worker('default', message)).to be_instance_of(TestWorker)
+        end
+
+        it 'logs a warning naming both classes' do
+          allow(Shoryuken.logger).to receive(:warn).and_call_original
+          message = build_message('default', RegistryUnregisteredWorker)
+
+          subject.fetch_worker('default', message)
+
+          expect(Shoryuken.logger).to have_received(:warn) do |&block|
+            expect(block.call).to eq(
+              'RegistryUnregisteredWorker from the shoryuken_class message attribute is not a worker registered ' \
+              'for a queue, using TestWorker registered for default'
+            )
+          end
+        end
+
+        it 'returns nil and logs a warning when no worker is registered for that queue' do
+          allow(Shoryuken.logger).to receive(:warn).and_call_original
+          message = build_message('other', RegistryUnregisteredWorker)
+
+          expect(subject.fetch_worker('other', message)).to be_nil
+          expect(Shoryuken.logger).to have_received(:warn) do |&block|
+            expect(block.call).to eq(
+              'RegistryUnregisteredWorker from the shoryuken_class message attribute is not a worker registered ' \
+              'for a queue, and no worker is registered for other'
+            )
+          end
+        end
+      end
+
+      context 'the worker class is a subclass that inherits the queue of a registered worker' do
+        it 'returns an instance of the worker registered for that queue' do
+          message = build_message('registry-test', RegistrySubclassWorker)
+          expect(subject.fetch_worker('registry-test', message)).to be_instance_of(RegistryTestWorker)
+        end
+      end
+
+      context 'the class is not a worker' do
+        it 'returns an instance of the worker registered for that queue without instantiating the class' do
+          message = build_message('default', RegistryPlainClass)
+          expect(subject.fetch_worker('default', message)).to be_instance_of(TestWorker)
+        end
+
+        it 'returns an instance of the worker registered for that queue when the class is registered' do
+          subject.register_worker('plain-queue', RegistryPlainClass)
+          message = build_message('default', RegistryPlainClass)
+
+          expect(subject.fetch_worker('default', message)).to be_instance_of(TestWorker)
+        end
+      end
+
+      context 'the constant is not a class' do
+        it 'returns an instance of the worker registered for that queue' do
+          message = build_message('default', 'Shoryuken::VERSION')
+          expect(subject.fetch_worker('default', message)).to be_instance_of(TestWorker)
+        end
+      end
+
+      context 'the constant does not exist' do
+        it 'returns an instance of the worker registered for that queue' do
+          message = build_message('default', 'RegistryMissingWorker')
+          expect(subject.fetch_worker('default', message)).to be_instance_of(TestWorker)
+        end
+      end
+
+      context 'the worker class is the Active Job wrapper' do
+        let(:message) { build_message('default', Shoryuken::ActiveJob::JobWrapper) }
+
+        it 'returns a wrapper instance when it is registered for that queue' do
+          subject.register_worker('default', Shoryuken::ActiveJob::JobWrapper)
+          expect(subject.fetch_worker('default', message)).to be_instance_of(Shoryuken::ActiveJob::JobWrapper)
+        end
+
+        it 'returns a wrapper instance when no worker is registered for that queue' do
+          expect(subject.fetch_worker('jobs', message)).to be_instance_of(Shoryuken::ActiveJob::JobWrapper)
+        end
+
+        it 'returns an instance of the worker registered for that queue when it is registered for another queue' do
+          subject.register_worker('jobs', Shoryuken::ActiveJob::JobWrapper)
+          expect(subject.fetch_worker('default', message)).to be_instance_of(TestWorker)
         end
       end
 

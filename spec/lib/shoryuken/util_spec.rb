@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'shoryuken/active_job/job_wrapper'
+
 describe 'Shoryuken::Util' do
   subject do
     Class.new do
@@ -21,10 +23,6 @@ describe 'Shoryuken::Util' do
     end
 
     context 'when has integration with ActiveJob' do
-      before do
-        allow(Shoryuken).to receive(:active_job?).and_return(true)
-      end
-
       let(:message_attributes) do
         { 'shoryuken_class' => { string_value: 'Shoryuken::ActiveJob::JobWrapper' } }
       end
@@ -34,7 +32,11 @@ describe 'Shoryuken::Util' do
       end
 
       it 'returns ActiveJob worker name' do
-        expect(subject.worker_name(TestWorker, sqs_msg, body)).to eq 'ActiveJob/TestJob'
+        expect(subject.worker_name(Shoryuken::ActiveJob::JobWrapper, sqs_msg, body)).to eq 'ActiveJob/TestJob'
+      end
+
+      it 'returns the name of the worker that runs instead of the wrapper' do
+        expect(subject.worker_name(TestWorker, sqs_msg, body)).to eq 'TestWorker'
       end
     end
 
