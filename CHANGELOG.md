@@ -47,6 +47,13 @@
 - Fix: the process removes its pidfile (`-P`, `pidfile:`) when it exits, if the file still holds its pid; a stopped or
   failed process left a dead pid in it
 
+- Fix: requiring `shoryuken` no longer loads `ActiveJob::Base`, so `config.active_job` settings made in
+  `config/initializers` (such as `queue_adapter` and `queue_name_prefix`) take effect, in the app and in
+  `shoryuken start -R`
+  - Before, Rails applied `config.active_job` while `Bundler.require` ran, before the initializers: the app kept the
+    adapter and prefix set in `config/application.rb` (or Rails' defaults), with no error
+  - The `ActiveJob::Base` extensions are added when Active Job loads it
+
 - Fix: an exception handler that raises no longer stops the others: Shoryuken logs its error, calls the next handlers
   and re-raises the job error
   - Before, the remaining handlers were skipped and the job error was replaced by the handler's error
