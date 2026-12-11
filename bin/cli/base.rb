@@ -325,10 +325,10 @@ module Shoryuken
           raise Error, unknown_switches(definitions, state[:unknown]) if state[:unknown].any?
 
           [options, state[:args] + argv]
-        rescue OptionParser::NeedlessArgument => e
-          raise Error, unknown_switches(definitions, [e.args.first.split('=').first])
         rescue OptionParser::MissingArgument => e
           raise Error, "No value provided for option '#{long_switch(definitions, e.args.first)}'"
+        rescue OptionParser::ParseError => e
+          raise Error, unknown_switches(definitions, [e.args.first.split('=').first])
         end
 
         # Runs the parser over the arguments up to `--`: the values after an array or hash option go to it, the other
@@ -386,8 +386,12 @@ module Shoryuken
           when :numeric
             parser.on(*switches, "#{long} VALUE") { |value| set.call(numeric(long, given(long, value))) }
           when :string
-            # Thor used the default, or else the option name, when no value followed
-            parser.on(*switches, "#{long} [VALUE]") { |value| set.call(value || option.default || option.name.to_s) }
+            parser.on(*switches, "#{long} [VALUE]") do |value|
+              next state[:unknown] << value.delete_prefix(UNKNOWN) if value&.start_with?(UNKNOWN)
+
+              # Thor used the default, or else the option name, when no value followed
+              set.call(value || option.default || option.name.to_s)
+            end
           when :array
             parser.on(*switches, "#{long} VALUE") do |value|
               set.call([])
@@ -419,7 +423,9 @@ module Shoryuken
         # @return [String] the value
         # @raise [Error] when the argument is a switch
         def given(long, value)
-          raise Error, "No value provided for option '#{long}'" if value.match?(/\A(--\w|-[a-zA-Z])/)
+          if value.start_with?(UNKNOWN) || value.match?(/\A(--\w|-[a-zA-Z])/)
+            raise Error, "No value provided for option '#{long}'"
+          end
 
           value
         end
@@ -448,8 +454,11 @@ module Shoryuken
             switch, inline = arg.split('=', 2)
             # Thor took `--config_file` as `--config-file`
             switch = switch.tr('_', '-') if switch.start_with?('--')
-            # OptionParser takes an abbreviated long switch and a short one with any value attached; Thor did not
-            next rest << "#{UNKNOWN}#{arg}" if switch.start_with?('--') ? !known.include?(switch) : attached?(arg)
+            # OptionParser takes an abbreviated long switch, an undeclared short one as an abbreviation of a long one,
+            # and a short one with any value attached; Thor did not
+            if switch.start_with?('--') ? !known.include?(switch) : attached?(arg) || !shorts.include?(arg[0, 2])
+              next rest << "#{UNKNOWN}#{arg}"
+            end
 
             # Thor took `--verbose false` as `--verbose=false`
             if inline.nil? && boolean_option(definitions, switch) && (TRUE_VALUES + FALSE_VALUES).include?(argv.first)

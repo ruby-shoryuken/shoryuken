@@ -163,6 +163,21 @@ assert_fails(%w[record q -xy], 'Unknown switches "-xy"')
 assert_fails(%w[record q -nfoo,1], 'Unknown switches "-nfoo,1"')
 assert_fails(%w[record q -ak:v], 'Unknown switches "-ak:v"')
 assert_fails(%w[record q -n -1], 'Unknown switches "-1"')
+[
+  [%w[record q -s], 'Unknown switches "-s"'],
+  [%w[record q -v], 'Unknown switches "-v"'],
+  [%w[record q -C x], 'Unknown switches "-C"'],
+  [%w[record q -fx], 'Unknown switches "-x"'],
+  [%w[record q --config-file -x --bogus], 'Unknown switches "-x", "--bogus"'],
+  [%w[record q -e -x], 'Unknown switches "-x"'],
+  [%w[record q -c -x], "No value provided for option '--count'"],
+  [%w[record q -c --bogus], "No value provided for option '--count'"],
+  [%w[record q -n -x], "No value provided for option '--names'"],
+  [%w[record q -a -x], "No value provided for option '--attributes'"]
+].each do |argv, message|
+  assert_fails(argv, message)
+  refute(cli(*argv).last.include?('.rb:'), "#{argv.inspect} must not print a backtrace")
+end
 assert_fails(%w[record q -n -f], "No value provided for option '--names'")
 assert_fails(%w[record q -a], "No value provided for option '--attributes'")
 assert_fails(%w[record q -a -f], "No value provided for option '--attributes'")

@@ -28,6 +28,13 @@ def assert_success(args, message)
   assert_includes(output, message)
 end
 
+def assert_unknown_switch(args, switch)
+  status, output = run_shoryuken_sqs(*args)
+  assert_equal(1, status.exitstatus, "#{args.join(' ')} must exit 1, got: #{output}")
+  assert_includes(output, %(Unknown switches "#{switch}"))
+  refute(output.include?('.rb:'), "#{args.join(' ')} must not print a backtrace, got: #{output}")
+end
+
 def assert_watch(source)
   status, output = run_shoryuken_sqs_until('ls', source, '-w', '-n', '0.2', signal: 'INT') do |log|
     log.scan('Messages Available').size >= 2
@@ -96,8 +103,15 @@ with_queue_name do |queue|
   status, output = run_shoryuken_sqs('create', queue, '-aDelaySeconds:5')
   assert_equal(1, status.exitstatus, "create -aDelaySeconds:5 must exit 1, got: #{output}")
   assert_includes(output, 'Unknown switches "-aDelaySeconds:5"')
+  assert_unknown_switch(['create', queue, '-n', '1'], '-n')
   refute(queue_exists?(queue), 'a rejected create must not create the queue')
 
   assert_success(['create', queue, '--attributes=DelaySeconds:3'], "Queue #{queue} was successfully")
   assert_equal('3', queue_attribute(queue, 'DelaySeconds'))
 end
+
+assert_unknown_switch(%w[ls -c cfg.yml], '-c')
+assert_unknown_switch(%w[ls -v], '-v')
+assert_unknown_switch(%w[ls -s], '-s')
+assert_unknown_switch(%w[ls -i 3], '-i')
+assert_unknown_switch(%w[requeue q p -b 1], '-b')
