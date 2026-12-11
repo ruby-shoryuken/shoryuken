@@ -43,6 +43,7 @@ unless ENV['SIMPLECOV_DISABLED']
     skip '/spec/'
     skip '/test_workers/'
     skip '/examples/'
+    skip '/bin/integrations'
     skip '/vendor/'
     skip '/.bundle/'
 
