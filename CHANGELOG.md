@@ -1,5 +1,24 @@
 ## [Unreleased]
 
+- Docs: the wiki documents the `aws-sdk-core` retry mode change
+  - `aws-sdk-core` >= 3.267.0 defaults to `retry_mode: standard`; Shoryuken does not override it, so updating the
+    AWS gems changes how failed SQS calls are retried
+  - See [Retries of the AWS SDK](https://github.com/ruby-shoryuken/shoryuken/wiki/Configure-the-AWS-Client#retries-of-the-aws-sdk)
+    for what changes and how to set `retry_mode` or `max_attempts`
+
+- Fix: the `Timing` middleware warning `exceeded the visibility timeout by N ms` now compares the job time with the
+  visibility timeout that applies to the message: the `visibility_timeout` from `sqs_client_receive_message_opts`
+  when one is set for the queue or its group, else the queue's `VisibilityTimeout`
+  - A non-batch worker with `auto_visibility_timeout: true` no longer warns: `AutoExtendVisibility` keeps its message
+    hidden while the job runs, so the timeout is never exceeded. Such jobs also skip the `GetQueueAttributes` read
+  - The warning text dropped "queue": it used to read `exceeded the queue visibility timeout by N ms`
+
+- Fix: `queue_adapter = :shoryuken` works when `require 'shoryuken'` runs before `require 'active_job'`
+  - It raised `NameError: uninitialized constant ActiveJob::QueueAdapters::ShoryukenAdapter`: the Active Job
+    integration was registered only when Active Job was already loaded when Shoryuken loaded
+  - It works when ActiveSupport is loaded or Bundler has activated `activejob` when Shoryuken loads; a plain
+    Ruby process outside Bundler that loads neither still needs `require 'active_job'` first
+
 - Fix: `Shoryuken::Queue#send_messages` runs the client middleware for each message of the batch, so Active Job
   `perform_all_later` runs it too
   - Batch sends skipped the client middleware: a middleware that adds message attributes (such as a tracing context)
@@ -34,6 +53,11 @@
   - Before, Rails applied `config.active_job` while `Bundler.require` ran, before the initializers: the app kept the
     adapter and prefix set in `config/application.rb` (or Rails' defaults), with no error
   - The `ActiveJob::Base` extensions are added when Active Job loads it
+
+- Fix: an exception handler that raises no longer stops the others: Shoryuken logs its error, calls the next handlers
+  and re-raises the job error
+  - Before, the remaining handlers were skipped and the job error was replaced by the handler's error
+  - Only a `StandardError` from a handler is rescued; others (`Interrupt`, `SystemExit`) still propagate
 
 - Enhancement: `shoryuken start -R` logs a warning when the total concurrency of all groups is larger than the
   ActiveRecord connection pool, naming both numbers and `max_connections` (`pool` before Rails 8.1)
@@ -543,15 +567,12 @@
     both middlewares via `NonRetryableException.non_retryable?`
 
 - Fix: `auto_visibility_timeout` no longer fails every message when the queue's visibility timeout is 5 seconds or less (mensfeld)
-  - The extension timer was scheduled 5 seconds before the visibility timeout expired. For such timeouts that
-    interval was not positive, so `TimerTask` raised `ArgumentError` before the worker ran
+  - An `ArgumentError` was raised before the worker ran
   - For such timeouts the visibility is now extended after half the timeout. With a timeout of 0 or less, a warning
     is logged and the visibility is not extended. The worker runs in both cases
 
 - Fix: `shoryuken sqs requeue` and `mv` no longer crash on a message attribute with no string or binary value (mensfeld)
-  - To keep each batch under the SQS batch size limit, the CLI adds up the size of every message attribute. Such an
-    attribute (e.g. a list-type attribute) raised a `TypeError` there and aborted the whole batch. Its value now adds
-    0 bytes to that size
+  - Such an attribute (e.g. a list-type attribute) raised a `TypeError` and aborted the whole batch
 
 - Fix: The visibility-extension timer of `auto_visibility_timeout` now runs at normal thread priority (mensfeld)
   - It inherited the worker thread's lowered priority (`Shoryuken.thread_priority`, default -1). Under CPU contention
@@ -565,9 +586,8 @@
 
 - Fix: A FIFO queue without a batch worker now receives one message at a time also when the `QueueConfiguration`
   options of a custom polling strategy set `max_number_of_messages` (mensfeld)
-  - That option replaced the one-message cap, so SQS could return several messages of one message group, and they
-    were processed in parallel, out of order
-  - The cap is now applied after these options. The built-in polling strategies are not affected
+  - Before, SQS could return several messages of one message group, and they were processed in parallel, out of order
+  - The built-in polling strategies are not affected
 
 - Enhancement: Use dynamic Ruby warning category opt-in in test helpers (mensfeld)
   - Test helpers enable all non-deprecated, non-experimental warning categories via `Warning.categories`
