@@ -67,6 +67,111 @@ RSpec.describe Shoryuken::Worker do
       expect(GlobalDefaultsTestWorker.get_shoryuken_options['batch']).to eq false
     end
 
+    context 'when the default worker options use Symbol keys' do
+      it 'applies Symbol keys set through the writer' do
+        Shoryuken.default_worker_options = { auto_delete: true }
+        worker = stub_const('SymbolDefaultsSetterWorker', Class.new { include Shoryuken::Worker })
+
+        worker.shoryuken_options(queue: 'symbol_defaults_setter_queue')
+
+        expect(worker.get_shoryuken_options['auto_delete']).to be(true)
+        expect(worker.auto_delete?).to be(true)
+      end
+
+      it 'applies a Symbol key written into the returned Hash' do
+        Shoryuken.default_worker_options[:auto_delete] = true
+        worker = stub_const('SymbolDefaultsWrittenWorker', Class.new { include Shoryuken::Worker })
+
+        worker.shoryuken_options(queue: 'symbol_defaults_written_queue')
+
+        expect(worker.get_shoryuken_options['auto_delete']).to be(true)
+        expect(worker.auto_delete?).to be(true)
+      end
+
+      it 'applies Symbol keys to a worker that sets no options of its own' do
+        Shoryuken.default_worker_options = { queue: 'symbol_defaults_plain_queue', auto_delete: true }
+        worker = stub_const('SymbolDefaultsPlainWorker', Class.new { include Shoryuken::Worker })
+
+        expect(worker.get_shoryuken_options['queue']).to eq('symbol_defaults_plain_queue')
+        expect(worker.auto_delete?).to be(true)
+      end
+    end
+
+    context 'when the default worker options change after a worker read them' do
+      it 'applies a value write to a String key for a worker without its own options' do
+        worker = stub_const('LiveStringDefaultsWorker', Class.new { include Shoryuken::Worker })
+        expect(worker.get_shoryuken_options['batch']).to be(false)
+
+        Shoryuken.default_worker_options['batch'] = true
+
+        expect(worker.get_shoryuken_options['batch']).to be(true)
+      end
+
+      it 'applies a Symbol key added to the defaults after the first read' do
+        worker = stub_const('LateSymbolDefaultsWorker', Class.new { include Shoryuken::Worker })
+        expect(worker.auto_delete?).to be(false)
+
+        Shoryuken.default_worker_options[:auto_delete] = true
+
+        expect(worker.auto_delete?).to be(true)
+      end
+
+      it 'applies a String value write when the defaults also hold a Symbol key' do
+        Shoryuken.default_worker_options[:auto_visibility_timeout] = true
+        worker = stub_const('MixedDefaultsWorker', Class.new { include Shoryuken::Worker })
+        expect(worker.get_shoryuken_options['batch']).to be(false)
+
+        Shoryuken.default_worker_options['batch'] = true
+
+        expect(worker.get_shoryuken_options['batch']).to be(true)
+      end
+
+      it 'applies a Symbol value write after the first read' do
+        Shoryuken.default_worker_options = { auto_delete: true }
+        worker = stub_const('SymbolWriteDefaultsWorker', Class.new { include Shoryuken::Worker })
+        expect(worker.auto_delete?).to be(true)
+
+        Shoryuken.default_worker_options[:auto_delete] = false
+
+        expect(worker.auto_delete?).to be(false)
+      end
+
+      it 'applies a write inside an Array value of the defaults' do
+        Shoryuken.default_worker_options = { retry_intervals: [1, 2], auto_delete: true }
+        worker = stub_const('ArrayValueDefaultsWorker', Class.new { include Shoryuken::Worker })
+        expect(worker.get_shoryuken_options['retry_intervals']).to eq([1, 2])
+
+        Shoryuken.default_worker_options[:retry_intervals] << 3
+
+        expect(worker.get_shoryuken_options['retry_intervals']).to eq([1, 2, 3])
+      end
+
+      it 'applies the last-added key when the defaults hold both key types for one option' do
+        Shoryuken.default_worker_options = { 'auto_delete' => false }
+        worker = stub_const('TwinKeyDefaultsWorker', Class.new { include Shoryuken::Worker })
+
+        Shoryuken.default_worker_options[:auto_delete] = true
+
+        # stringify_keys keeps the key added last; a Symbol write onto the shipped defaults is
+        # always added last, so it applies over the shipped String twin
+        expect(worker.auto_delete?).to be(true)
+
+        Shoryuken.default_worker_options['auto_delete'] = false
+        expect(worker.auto_delete?).to be(true)
+      end
+
+      it 'applies Symbol keys when a same-size Hash replaces the defaults after the first read' do
+        worker = stub_const('ReplacedDefaultsWorker', Class.new { include Shoryuken::Worker })
+        expect(worker.get_shoryuken_options['batch']).to be(false)
+
+        Shoryuken.default_worker_options = Shoryuken.default_worker_options.to_h do |key, value|
+          [key.to_sym, key == 'batch' ? true : value]
+        end
+
+        expect(worker.get_shoryuken_options['batch']).to be(true)
+      end
+    end
+
     it 'accepts a symbol as a queue and converts to string' do
       class SymbolQueueTestWorker
         include Shoryuken::Worker

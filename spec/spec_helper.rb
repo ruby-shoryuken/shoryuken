@@ -118,6 +118,8 @@ RSpec.configure do |config|
 
     Shoryuken.worker_executor = Shoryuken::Worker::DefaultExecutor
 
+    Shoryuken.default_worker_options = nil
+
     TestWorker.get_shoryuken_options.clear
     TestWorker.get_shoryuken_options['queue'] = 'default'
 

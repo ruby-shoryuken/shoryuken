@@ -21,6 +21,11 @@ Metrics/BlockLength:
     # The global before hook resets all shared state in one block
     - 'spec/spec_helper.rb'
 
+# ClassMethods keeps the worker option reads and the default-options cache they serve together
+Metrics/ModuleLength:
+  Exclude:
+    - 'lib/shoryuken/worker.rb'
+
 Metrics/PerceivedComplexity:
   Enabled: false
 

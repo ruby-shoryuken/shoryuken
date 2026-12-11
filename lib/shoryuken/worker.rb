@@ -53,6 +53,10 @@ module Shoryuken
     # Class methods added to classes that include Shoryuken::Worker.
     # Provides methods for configuring the worker, enqueueing jobs, and managing middleware.
     module ClassMethods
+      # Cached String-keyed view of the global default worker options
+      DefaultsView = Struct.new(:source, :key_count, :symbol_keys, :fingerprint, :view)
+      private_constant :DefaultsView
+
       # Enqueues a job to be processed asynchronously by a Shoryuken worker.
       #
       # @param body [Object] The job payload that will be passed to the worker's perform method
@@ -262,10 +266,12 @@ module Shoryuken
         !!(get_shoryuken_options['delete'] || get_shoryuken_options['auto_delete'])
       end
 
-      # Returns the shoryuken options for this worker class
+      # Returns the shoryuken options for this worker class, falling back to the global defaults
+      # with String keys so Symbol keys set there apply like in shoryuken_options
+      #
       # @return [Hash] the options hash
       def get_shoryuken_options # :nodoc:
-        shoryuken_options_hash || Shoryuken.default_worker_options
+        shoryuken_options_hash || stringified_default_worker_options
       end
 
       # Converts hash keys to strings
@@ -333,6 +339,29 @@ module Shoryuken
       end
 
       private
+
+      # The global default worker options with String keys. In-place writes to the defaults Hash must apply, so each
+      # read validates the cached String-keyed view against the live Hash; rebuilding the view per read measured
+      # too costly. The cache is one frozen object assigned in a single write, so concurrent readers never see a
+      # half-updated view.
+      #
+      # @return [Hash{String => Object}] the default worker options with String keys
+      def stringified_default_worker_options
+        defaults = Shoryuken.default_worker_options
+        cache = @shoryuken_defaults_cache
+
+        if cache && cache.source.equal?(defaults) && cache.key_count == defaults.size
+          return defaults unless cache.symbol_keys
+          return cache.view if cache.fingerprint == defaults.hash
+        elsif defaults.all? { |key, _| key.is_a?(String) }
+          @shoryuken_defaults_cache = DefaultsView.new(defaults, defaults.size, false).freeze
+          return defaults
+        end
+
+        view = stringify_keys(defaults)
+        @shoryuken_defaults_cache = DefaultsView.new(defaults, defaults.size, true, defaults.hash, view).freeze
+        view
+      end
 
       # Normalizes the queue option and registers the worker
       # @return [void]
