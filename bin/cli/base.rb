@@ -423,7 +423,7 @@ module Shoryuken
         # @return [String] the value
         # @raise [Error] when the argument is a switch
         def given(long, value)
-          if value.start_with?(UNKNOWN) || value.match?(/\A(--\w|-[a-zA-Z])/)
+          if value.start_with?(UNKNOWN) || value.match?(/\A(--\w|--\z|-[a-zA-Z])/)
             raise Error, "No value provided for option '#{long}'"
           end
 

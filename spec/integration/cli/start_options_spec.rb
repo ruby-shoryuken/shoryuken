@@ -102,6 +102,8 @@ assert_rejected(%w[start -p x], 'Unknown switches "-p"')
 assert_rejected(%w[start -n 5], 'Unknown switches "-n"')
 assert_rejected(%w[start -s 1], 'Unknown switches "-s"')
 assert_rejected(%w[check -s 1], 'Unknown switches "-s"')
+assert_rejected(%w[start -c --], "No value provided for option '--concurrency'")
+assert_rejected(%w[start -q -- b], "No value provided for option '--queues'")
 assert_rejected(%w[start --conc 2], %(Unknown switches "--conc"\nDid you mean?  "--config"))
 assert_rejected(%w[STart], %(Could not find command "STart".\nDid you mean?  "start"))
 
