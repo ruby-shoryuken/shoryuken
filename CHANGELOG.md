@@ -1,5 +1,12 @@
 ## [Unreleased]
 
+- Fix: the `Timing` middleware warning `exceeded the visibility timeout by N ms` now compares the job time with the
+  visibility timeout that applies to the message: the `visibility_timeout` from `sqs_client_receive_message_opts`
+  when one is set for the queue or its group, else the queue's `VisibilityTimeout`
+  - A non-batch worker with `auto_visibility_timeout: true` no longer warns: `AutoExtendVisibility` keeps its message
+    hidden while the job runs, so the timeout is never exceeded. Such jobs also skip the `GetQueueAttributes` read
+  - The warning text dropped "queue": it used to read `exceeded the queue visibility timeout by N ms`
+
 - Fix: `Shoryuken::Queue#send_messages` runs the client middleware for each message of the batch, so Active Job
   `perform_all_later` runs it too
   - Batch sends skipped the client middleware: a middleware that adds message attributes (such as a tracing context)
