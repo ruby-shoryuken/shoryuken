@@ -69,6 +69,8 @@ module Shoryuken
     :sqs_client_receive_message_opts,
     :sqs_client_receive_message_opts=,
     :receive_message_opts_for,
+    :receive_message_opts_raw,
+    :queue_group,
     :exception_handlers,
     :exception_handlers=,
     :options,
@@ -96,11 +98,10 @@ module Shoryuken
 end
 
 if Shoryuken.active_job?
-  require 'active_job/extensions'
-  # Autoloaded: the adapter files require 'shoryuken', so requiring them here is circular when they load first
-  ActiveJob::QueueAdapters.autoload(:ShoryukenAdapter, 'active_job/queue_adapters/shoryuken_adapter')
-  ActiveJob::QueueAdapters.autoload(
-    :ShoryukenConcurrentSendAdapter,
-    'active_job/queue_adapters/shoryuken_concurrent_send_adapter'
-  )
+  Shoryuken::ActiveJobRegistration.register
+elsif defined?(ActiveSupport) || Gem.loaded_specs.key?('activejob')
+  # Active Job may load after this gem. Its load hook lives in ActiveSupport, which Active Job itself
+  # requires, so registering there covers both require orders.
+  require 'active_support'
+  ActiveSupport.on_load(:active_job) { Shoryuken::ActiveJobRegistration.register }
 end

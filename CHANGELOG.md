@@ -5,6 +5,25 @@
     global one; `check` and `start` now fail with the `polling_strategy` key-path `[FAIL]` and exit 1, the same
     form as any other unknown strategy name
 
+- Docs: the wiki documents the `aws-sdk-core` retry mode change
+  - `aws-sdk-core` >= 3.267.0 defaults to `retry_mode: standard`; Shoryuken does not override it, so updating the
+    AWS gems changes how failed SQS calls are retried
+  - See [Retries of the AWS SDK](https://github.com/ruby-shoryuken/shoryuken/wiki/Configure-the-AWS-Client#retries-of-the-aws-sdk)
+    for what changes and how to set `retry_mode` or `max_attempts`
+
+- Fix: the `Timing` middleware warning `exceeded the visibility timeout by N ms` now compares the job time with the
+  visibility timeout that applies to the message: the `visibility_timeout` from `sqs_client_receive_message_opts`
+  when one is set for the queue or its group, else the queue's `VisibilityTimeout`
+  - A non-batch worker with `auto_visibility_timeout: true` no longer warns: `AutoExtendVisibility` keeps its message
+    hidden while the job runs, so the timeout is never exceeded. Such jobs also skip the `GetQueueAttributes` read
+  - The warning text dropped "queue": it used to read `exceeded the queue visibility timeout by N ms`
+
+- Fix: `queue_adapter = :shoryuken` works when `require 'shoryuken'` runs before `require 'active_job'`
+  - It raised `NameError: uninitialized constant ActiveJob::QueueAdapters::ShoryukenAdapter`: the Active Job
+    integration was registered only when Active Job was already loaded when Shoryuken loaded
+  - It works when ActiveSupport is loaded or Bundler has activated `activejob` when Shoryuken loads; a plain
+    Ruby process outside Bundler that loads neither still needs `require 'active_job'` first
+
 - Fix: `Shoryuken::Queue#send_messages` runs the client middleware for each message of the batch, so Active Job
   `perform_all_later` runs it too
   - Batch sends skipped the client middleware: a middleware that adds message attributes (such as a tracing context)
@@ -32,6 +51,22 @@
 
 - Fix: the process removes its pidfile (`-P`, `pidfile:`) when it exits, if the file still holds its pid; a stopped or
   failed process left a dead pid in it
+
+- Enhancement: `shoryuken start -R` and `shoryuken check -R` log a warning when the total concurrency of all
+  groups is larger than the ActiveRecord connection pool, naming both numbers and `max_connections` (`pool` before
+  Rails 8.1)
+
+- Fix: requiring `shoryuken` no longer loads `ActiveJob::Base`, so `config.active_job` settings made in
+  `config/initializers` (such as `queue_adapter` and `queue_name_prefix`) take effect, in the app and in
+  `shoryuken start -R`
+  - Before, Rails applied `config.active_job` while `Bundler.require` ran, before the initializers: the app kept the
+    adapter and prefix set in `config/application.rb` (or Rails' defaults), with no error
+  - The `ActiveJob::Base` extensions are added when Active Job loads it
+
+- Fix: an exception handler that raises no longer stops the others: Shoryuken logs its error, calls the next handlers
+  and re-raises the job error
+  - Before, the remaining handlers were skipped and the job error was replaced by the handler's error
+  - Only a `StandardError` from a handler is rescued; others (`Interrupt`, `SystemExit`) still propagate
 
 - Enhancement: `shoryuken start -R` logs a warning when the total concurrency of all groups is larger than the
   ActiveRecord connection pool, naming both numbers and `max_connections` (`pool` before Rails 8.1)

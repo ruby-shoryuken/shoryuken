@@ -795,6 +795,18 @@ RSpec.describe Shoryuken::EnvironmentLoader do
       )
     end
 
+    it 'logs the same warning from check without returning it as a problem' do
+      allow(Shoryuken.worker_registry).to receive(:queues).and_return(%w[queue1 queue2])
+
+      expect(subject.check).to eq([])
+
+      expect(warnings).to include(
+        'Total concurrency 7 is larger than the ActiveRecord connection pool size 5, so jobs that use the ' \
+          'database can fail with ActiveRecord::ConnectionTimeoutError. Set max_connections (pool before Rails 8.1) ' \
+          'in config/database.yml to at least 7, for example through RAILS_MAX_THREADS, or lower the concurrency'
+      )
+    end
+
     context 'when the pool is as large as the total concurrency' do
       let(:connection_pool) { instance_double('ActiveRecord::ConnectionAdapters::ConnectionPool', size: 7) }
 
@@ -812,6 +824,12 @@ RSpec.describe Shoryuken::EnvironmentLoader do
         expect(ActiveRecord::Base).not_to receive(:connection_pool)
 
         subject.load
+      end
+
+      it 'does not check the pool from check' do
+        expect(ActiveRecord::Base).not_to receive(:connection_pool)
+
+        subject.check
       end
     end
 

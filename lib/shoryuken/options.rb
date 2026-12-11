@@ -103,6 +103,8 @@ module Shoryuken
       concurrency ||= options[:concurrency]
       delay ||= options[:delay]
 
+      # the ||= must stay the last expression: it is add_group's return value
+      @queue_group_index = nil
       groups[group] ||= {
         concurrency: concurrency,
         delay: delay,
@@ -121,6 +123,7 @@ module Shoryuken
       weight.times do
         groups[group][:queues] << queue
       end
+      @queue_group_index = nil
     end
 
     # Returns all queues from all groups
@@ -214,10 +217,34 @@ module Shoryuken
     # @param group [String, nil] the group the queue is fetched by
     # @return [Hash] a copy of the options, empty when none are set
     def receive_message_opts_for(queue, group)
-      options = sqs_client_receive_message_opts[queue]
-      options ||= sqs_client_receive_message_opts[group]
+      receive_message_opts_raw(queue, group).to_h.dup
+    end
 
-      options.to_h.dup
+    # Returns the receive message options that apply to a queue: its own options, else the options of the
+    # given group. Does not copy the result.
+    #
+    # @api private
+    # @param queue [String] the queue name
+    # @param group [String, nil] the group whose options apply when the queue has none
+    # @return [Hash, nil] the options, nil when neither the queue nor the group has any
+    def receive_message_opts_raw(queue, group)
+      opts = sqs_client_receive_message_opts
+      opts[queue] || opts[group]
+    end
+
+    # Returns the name of the group a queue belongs to. The queue to group index is built once and reused:
+    # this runs once per message and groups are fixed after boot.
+    #
+    # @api private
+    # @param queue [String] the queue name
+    # @return [String, nil] the name of the group the queue belongs to
+    def queue_group(queue)
+      index = @queue_group_index ||= build_queue_group_index
+      name = index[queue]
+      return name if name.nil? || groups.key?(name)
+
+      @queue_group_index = build_queue_group_index
+      @queue_group_index[queue]
     end
 
     # Returns the global options hash
@@ -391,6 +418,15 @@ module Shoryuken
     end
 
     private
+
+    # Builds the queue to group index from the current groups
+    #
+    # @return [Hash{String => String}] the group name of each queued queue
+    def build_queue_group_index
+      groups.each_with_object({}) do |(group, options), index|
+        options[:queues].each { |queue| index[queue] ||= group }
+      end
+    end
 
     # Returns the path of config/shoryuken.yml under the Rails root when Rails is loaded, else under the current
     # directory

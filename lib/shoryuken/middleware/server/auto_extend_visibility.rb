@@ -77,24 +77,6 @@ module Shoryuken
 
           private
 
-          # Returns the visibility timeout that applies to a message of the queue: the receive-time visibility_timeout
-          # when it is set, else the queue's VisibilityTimeout attribute
-          #
-          # @param queue [String] the queue name
-          # @return [Integer] the visibility timeout in seconds
-          def message_visibility_timeout(queue)
-            Shoryuken.receive_message_opts_for(queue, queue_group(queue))[:visibility_timeout] ||
-              Shoryuken::Client.queues(queue).visibility_timeout
-          end
-
-          # Finds the group a queue belongs to, whose receive options apply when the queue has none of its own
-          #
-          # @param queue [String] the queue name
-          # @return [String, nil] the name of the group the queue belongs to
-          def queue_group(queue)
-            Shoryuken.groups.find { |_group, options| options[:queues].include?(queue) }&.first
-          end
-
           # Returns a positive interval at which to re-extend the message's visibility before it expires, or nil when the
           # visibility timeout is too short to schedule one. Normally this is EXTEND_UPFRONT_SECONDS before expiry, but for
           # short timeouts (<= EXTEND_UPFRONT_SECONDS) it falls back to half the timeout so the timer still fires in time
