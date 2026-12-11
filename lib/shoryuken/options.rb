@@ -283,6 +283,21 @@ module Shoryuken
       worker_registry.register_worker(*args)
     end
 
+    # Yields self in every process, the Shoryuken server included, for configuration that both the server and the
+    # processes that only send messages need, such as client middleware for jobs that send messages
+    #
+    # @yield [Shoryuken::Options] the options instance
+    # @return [void]
+    # @example
+    #   Shoryuken.configure do |config|
+    #     config.client_middleware do |chain|
+    #       chain.add MyClientMiddleware
+    #     end
+    #   end
+    def configure
+      yield self
+    end
+
     # Yields self if running as a server for server-specific configuration
     #
     # @yield [Shoryuken::Options] the options instance
@@ -301,7 +316,9 @@ module Shoryuken
       @_server_chain
     end
 
-    # Yields self unless running as a server for client-specific configuration
+    # Yields self unless running as a server for client-specific configuration. Client middleware added here does not
+    # run when a job sends a message from the server: add it in {#configure} or with a top-level {#client_middleware}
+    # block for every process
     #
     # @yield [Shoryuken::Options] the options instance
     # @return [void]

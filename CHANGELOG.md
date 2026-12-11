@@ -40,6 +40,12 @@
     their defaults, so the next job on the same thread does not run with the values of that job. The warning names
     the class as before
 
+- Enhancement: `Shoryuken.configure` yields the options in every process, `shoryuken start` included: the block form
+  next to `configure_server` and `configure_client` for settings that both the server and the processes that send
+  messages need, such as client middleware that runs when a job sends a message
+  - `configure_client` still does not run in `shoryuken start`: client middleware added only there skips the messages
+    that jobs send. Add it in `Shoryuken.configure` or with a top-level `Shoryuken.client_middleware` block
+
 - Fix: daemon mode checks the merged options (config file and CLI) and reports startup errors before it forks
   - `daemon: true` in the config file without a `logfile` makes `shoryuken check` fail and `shoryuken start` exit 1;
     `start` exited 0 and the daemon crashed with a `TypeError`

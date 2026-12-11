@@ -77,6 +77,7 @@ module Shoryuken
     :logger,
     :logger=,
     :register_worker,
+    :configure,
     :configure_server,
     :server?,
     :server_middleware,
