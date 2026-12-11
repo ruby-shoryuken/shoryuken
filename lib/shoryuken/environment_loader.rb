@@ -153,8 +153,8 @@ module Shoryuken
       require_workers
     end
 
-    # Checks that each polling strategy name resolves, from the options and from the groups added with
-    # {Options#add_group} in Ruby
+    # Checks that each polling strategy name resolves, from the options and from the groups added with {Options#add_group}
+    # in Ruby, the global one included when the default group exists without a strategy of its own
     #
     # @return [void]
     # @raise [Errors::InvalidPollingStrategyError] if a polling strategy name does not resolve

@@ -1,5 +1,10 @@
 ## [Unreleased]
 
+- Fix: `shoryuken check` rejects a config whose `default` group inherits an unknown global `polling_strategy`
+  - The `default` group added with `Shoryuken.add_group('default')` without its own `polling_strategy` uses the
+    global one; `check` and `start` now fail with the `polling_strategy` key-path `[FAIL]` and exit 1, the same
+    form as any other unknown strategy name
+
 - Docs: the wiki documents the `aws-sdk-core` retry mode change
   - `aws-sdk-core` >= 3.267.0 defaults to `retry_mode: standard`; Shoryuken does not override it, so updating the
     AWS gems changes how failed SQS calls are retried

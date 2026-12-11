@@ -96,6 +96,21 @@ RSpec.describe Shoryuken::EnvironmentLoader do
           .to raise_error(Shoryuken::Errors::InvalidPollingStrategyError, /groups\.ruby_group\.polling_strategy/)
       end
     end
+
+    context 'when the default group added with add_group in a required file inherits an unknown global polling strategy' do
+      before do
+        Shoryuken.options[:polling_strategy] = 'NoSuchStrategy'
+        allow(subject).to receive(:require_workers) do
+          Shoryuken.add_group('default')
+          Shoryuken.add_queue('queue1', 1, 'default')
+        end
+      end
+
+      it 'raises with the global key path' do
+        expect { subject.load }
+          .to raise_error(Shoryuken::Errors::InvalidPollingStrategyError, /polling_strategy\W+needs to be/)
+      end
+    end
   end
 
   describe '#check' do
@@ -164,6 +179,35 @@ RSpec.describe Shoryuken::EnvironmentLoader do
         allow(subject).to receive(:require_workers) do
           Shoryuken.add_group('custom', 1, polling_strategy: 'Shoryuken::Polling::StrictPriority')
           Shoryuken.add_queue('queue1', 1, 'custom')
+        end
+      end
+
+      it 'returns no problems' do
+        expect(subject.check).to eq([])
+      end
+    end
+
+    context 'when the default group added with add_group in a required file inherits an unknown global polling strategy' do
+      before do
+        Shoryuken.options[:polling_strategy] = 'NoSuchStrategy'
+        allow(subject).to receive(:require_workers) do
+          Shoryuken.add_group('default')
+          Shoryuken.add_queue('queue1', 1, 'default')
+        end
+      end
+
+      it 'raises with the global key path' do
+        expect { subject.check }
+          .to raise_error(Shoryuken::Errors::InvalidPollingStrategyError, /polling_strategy\W+needs to be/)
+      end
+    end
+
+    context 'when the default group added with add_group has its own strategy and the global one is unknown' do
+      before do
+        Shoryuken.options[:polling_strategy] = 'NoSuchStrategy'
+        allow(subject).to receive(:require_workers) do
+          Shoryuken.add_group('default', 1, polling_strategy: 'Shoryuken::Polling::StrictPriority')
+          Shoryuken.add_queue('queue1', 1, 'default')
         end
       end
 
