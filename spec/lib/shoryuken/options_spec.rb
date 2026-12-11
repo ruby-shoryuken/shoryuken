@@ -52,6 +52,13 @@ RSpec.describe Shoryuken::Options do
       expect(subject.groups['group3'][:queues]).to eq(%w[queue3])
       expect(subject.groups['group3'][:delay]).to eq(5)
     end
+
+    it 'returns the group configuration' do
+      expect(subject.add_group('group4', 5, delay: 7)).to eq(
+        concurrency: 5, delay: 7, polling_strategy: nil, queues: []
+      )
+      expect(subject.add_group('group4', 9)).to be(subject.groups['group4'])
+    end
   end
 
   describe '#queue_group' do

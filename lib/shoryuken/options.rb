@@ -103,13 +103,14 @@ module Shoryuken
       concurrency ||= options[:concurrency]
       delay ||= options[:delay]
 
+      # before the ||= so the method still returns the group Hash
+      @queue_group_index = nil
       groups[group] ||= {
         concurrency: concurrency,
         delay: delay,
         polling_strategy: polling_strategy,
         queues: []
       }
-      @queue_group_index = nil
     end
 
     # Adds a queue to a processing group with the specified weight
