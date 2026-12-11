@@ -1,5 +1,11 @@
 ## [Unreleased]
 
+- Fix: `queue_adapter = :shoryuken` works when `require 'shoryuken'` runs before `require 'active_job'`
+  - It raised `NameError: uninitialized constant ActiveJob::QueueAdapters::ShoryukenAdapter`: the Active Job
+    integration was registered only when Active Job was already loaded when Shoryuken loaded
+  - It works when ActiveSupport is loaded or Bundler has activated `activejob` when Shoryuken loads; a plain
+    Ruby process outside Bundler that loads neither still needs `require 'active_job'` first
+
 - Fix: `Shoryuken::Queue#send_messages` runs the client middleware for each message of the batch, so Active Job
   `perform_all_later` runs it too
   - Batch sends skipped the client middleware: a middleware that adds message attributes (such as a tracing context)
