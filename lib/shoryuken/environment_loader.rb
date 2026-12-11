@@ -91,7 +91,8 @@ module Shoryuken
 
     # Loads and validates the environment like {#load}, without starting to process, and returns as problems what
     # {#load} only logs as warnings: no queues at all, queues without a worker and workers whose perform cannot take
-    # the message and its body
+    # the message and its body. The ActiveRecord connection pool warning of {#load} is logged here too, not returned
+    # as a problem, so it does not change the exit status
     #
     # @return [Array<String>] the problems found, empty when the configuration is valid
     # @raise [Shoryuken::Errors::BaseError] when an option has an invalid value, a daemon has no logfile or a queue does
@@ -105,6 +106,8 @@ module Shoryuken
       return ['No queues supplied'] if Shoryuken.ungrouped_queues.empty?
 
       validate_queues
+      validate_database_pool if load_rails?
+
       queues_without_workers.map { |queue| "No worker supplied for #{queue}" } + worker_perform_problems
     end
 
