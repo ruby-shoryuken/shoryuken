@@ -28,8 +28,9 @@
 - Fix: the process removes its pidfile (`-P`, `pidfile:`) when it exits, if the file still holds its pid; a stopped or
   failed process left a dead pid in it
 
-- Enhancement: `shoryuken start -R` logs a warning when the total concurrency of all groups is larger than the
-  ActiveRecord connection pool, naming both numbers and `max_connections` (`pool` before Rails 8.1)
+- Enhancement: `shoryuken start -R` and `shoryuken check -R` log a warning when the total concurrency of all
+  groups is larger than the ActiveRecord connection pool, naming both numbers and `max_connections` (`pool` before
+  Rails 8.1)
   - A new Rails 8.1 app has a pool of 5 and Shoryuken a default concurrency of 25: jobs that waited longer than the
     checkout timeout (5 s by default) for a free connection failed with `ActiveRecord::ConnectionTimeoutError`, and
     nothing said why at boot
