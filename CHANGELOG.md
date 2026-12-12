@@ -1,8 +1,13 @@
 ## [Unreleased]
 
-- Fix: Symbol keys in `Shoryuken.default_worker_options` apply to workers like String keys do
-  - `Shoryuken.default_worker_options = { auto_delete: true }` and `Shoryuken.default_worker_options[:auto_delete] = true`
-    now reach a worker that does not set `auto_delete` itself; both were silently ignored
+- Breaking: `shoryuken check` fails, and `shoryuken start` logs a warning, for a key of
+  `Shoryuken.default_worker_options` that is not a String
+  - Workers read these options with String keys, so `Shoryuken.default_worker_options = { auto_delete: true }` and
+    `Shoryuken.default_worker_options[:auto_delete] = true` were ignored without a warning
+  - `[FAIL] Shoryuken.default_worker_options takes String keys only: use 'auto_delete' instead of the Symbol key`
+    for a Symbol key; `start` logs the same message as a warning and still boots
+  - `check` now exits 1 for a configuration that passed it before; keys written after the CLI has booted, or in a
+    process that runs neither `check` nor `start`, are not checked
 
 - Fix: `shoryuken check` rejects a config whose `default` group inherits an unknown global `polling_strategy`
   - The `default` group added with `Shoryuken.add_group('default')` without its own `polling_strategy` uses the

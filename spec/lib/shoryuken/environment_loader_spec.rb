@@ -765,6 +765,101 @@ RSpec.describe Shoryuken::EnvironmentLoader do
     end
   end
 
+  describe 'default worker option key checks' do
+    let(:contract) { instance_double(Shoryuken::Contracts::Options, validate!: nil) }
+    let(:problems) { subject.check }
+    let(:worker_class) do
+      Class.new do
+        include Shoryuken::Worker
+
+        def perform(_sqs_msg, _body); end
+      end
+    end
+
+    before do
+      Shoryuken.groups.clear
+      Shoryuken.options[:groups] = nil
+      Shoryuken.options[:queues] = %w[queue1]
+      allow(Shoryuken::Contracts::Options).to receive(:new).and_return(contract)
+      allow(subject).to receive(:prefix_active_job_queue_names)
+      allow(subject).to receive(:require_workers)
+      allow(subject).to receive(:validate_queues)
+      allow(Shoryuken).to receive(:active_job?).and_return(false)
+      allow(Shoryuken.worker_registry).to receive(:queues).and_return(%w[queue1])
+      allow(Shoryuken.worker_registry).to receive(:workers).with('queue1').and_return([worker_class])
+    end
+
+    context 'when a Symbol key is set with default_worker_options=' do
+      before { Shoryuken.default_worker_options = { 'queue' => 'default', auto_delete: true } }
+
+      it 'reports the key' do
+        expect(problems).to eq(
+          ["Shoryuken.default_worker_options takes String keys only: use 'auto_delete' instead of the Symbol key"]
+        )
+      end
+
+      it 'does not also log it as a warning' do
+        expect(Shoryuken.logger).not_to receive(:warn)
+
+        subject.check
+      end
+    end
+
+    context 'when a Symbol key is written into the defaults' do
+      before { Shoryuken.default_worker_options[:auto_delete] = true }
+
+      it 'reports the key' do
+        expect(problems).to eq(
+          ["Shoryuken.default_worker_options takes String keys only: use 'auto_delete' instead of the Symbol key"]
+        )
+      end
+    end
+
+    context 'when the defaults hold only String keys' do
+      before { Shoryuken.default_worker_options = { 'queue' => 'default', 'auto_delete' => true } }
+
+      it 'reports no problems' do
+        expect(problems).to eq([])
+      end
+    end
+
+    context 'when the defaults are the shipped ones' do
+      it 'reports no problems' do
+        expect(problems).to eq([])
+      end
+    end
+
+    context 'when the defaults hold two non-String keys' do
+      before { Shoryuken.default_worker_options = { auto_delete: true, 1 => 'x' } }
+
+      it 'reports one problem per key with its class' do
+        expect(problems).to eq(
+          [
+            "Shoryuken.default_worker_options takes String keys only: use 'auto_delete' instead of the Symbol key",
+            "Shoryuken.default_worker_options takes String keys only: use '1' instead of the Integer key"
+          ]
+        )
+      end
+    end
+
+    context 'when loading for start' do
+      before do
+        Shoryuken.default_worker_options[:auto_delete] = true
+        allow(subject).to receive(:validate_workers).and_call_original
+      end
+
+      it 'logs the problem as a warning and does not raise' do
+        expect(Shoryuken.logger).to receive(:warn) do |&block|
+          expect(block.call).to eq(
+            "Shoryuken.default_worker_options takes String keys only: use 'auto_delete' instead of the Symbol key"
+          )
+        end
+
+        subject.load
+      end
+    end
+  end
+
   describe 'database pool check' do
     subject { described_class.new(rails: true) }
 
