@@ -40,6 +40,16 @@
     their defaults, so the next job on the same thread does not run with the values of that job. The warning names
     the class as before
 
+- Breaking: The `shoryuken` CLI is built on the stdlib `OptionParser`; the `thor` dependency is gone
+  - Commands and their prefixes, option names, short aliases and clusters, defaults, value parsing, error messages
+    (with `Did you mean?`) and exit statuses stay the same, except for these differences:
+  - Help (`help`, `-h`, `--help`) lists the options with `--[no-]flag` and without Thor's brackets
+  - `-h` and `--help` after a command print its help: `shoryuken start -h` was rejected as an unknown switch
+  - The `tree` command that Thor added is gone
+  - `-D N` as the first argument runs `start` with that delay; Thor took a leading `-D` for `help`
+  - An argument after `--` is never an option value: Thor gave it to an option left without one (`start -q a -- b`
+    processed the queues `a` and `b`, `start -L -- x` logged to `x`)
+
 - Enhancement: `Shoryuken.configure` yields the options in every process, `shoryuken start` included: the block form
   next to `configure_server` and `configure_client` for settings that both the server and the processes that send
   messages need, such as client middleware that runs when a job sends a message
@@ -286,9 +296,6 @@
   - When SQS still failed after the fetch retries, the process soft-shut down and exited with status 0, so a
     supervisor (systemd `Restart=on-failure`, Kubernetes, ...) took the crash for a clean stop and did not restart it
   - A USR1 sent by an operator and a TERM or INT shutdown still exit with status 0
-
-- Removed: `shoryuken` no longer requires `optparse`; nothing in Shoryuken used `OptionParser`
-  - Code loaded with `-r` that uses `OptionParser` must `require 'optparse'` itself
 
 - Breaking: An unsupported worker `body_parser` raises `Shoryuken::Errors::InvalidConfigurationError` when the worker
   class loads
