@@ -103,5 +103,8 @@ module Shoryuken
   end
 end
 
-ActiveJob::Base.include Shoryuken::ActiveJob::SQSSendMessageParametersAccessor
-ActiveJob::Base.prepend Shoryuken::ActiveJob::SQSSendMessageParametersSupport
+# Deferred until ActiveJob::Base loads: loading it here would apply config.active_job before Rails runs the initializers
+ActiveSupport.on_load(:active_job) do
+  include Shoryuken::ActiveJob::SQSSendMessageParametersAccessor
+  prepend Shoryuken::ActiveJob::SQSSendMessageParametersSupport
+end

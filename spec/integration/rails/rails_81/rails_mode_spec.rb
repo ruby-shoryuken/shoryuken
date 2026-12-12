@@ -73,7 +73,7 @@ with_queue_and_dir do |queue, dir|
   Shoryuken::Client.queues(queue).send_message(message_body: 'from rails mode')
 
   env = {
-    'RUBYOPT' => '-rbundler/setup',
+    'RUBYOPT' => '-rbundler/setup -w',
     'RAILS_ENV' => 'production',
     'RAILS_MODE_QUEUE' => queue
   }
@@ -85,5 +85,6 @@ with_queue_and_dir do |queue, dir|
   assert(status.success?, "shoryuken must exit cleanly, got #{status.inspect}: #{output}")
   assert_includes(output, 'worker ran: from rails mode')
   refute(output.include?('No worker'), "the app/workers worker must be registered: #{output}")
+  refute(output.include?('circular require'), output)
   assert_equal(0, queue_size(queue), "the message must be processed and deleted: #{output}")
 end

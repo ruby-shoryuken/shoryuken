@@ -71,5 +71,20 @@ module Shoryuken
         worker_class.to_s
       end
     end
+
+    private
+
+    # Returns the visibility timeout that applies to a message of the queue: the receive-time visibility_timeout
+    # when it is set, else the queue's VisibilityTimeout attribute.
+    #
+    # @param queue [String] the queue name
+    # @return [Integer] the visibility timeout in seconds
+    def message_visibility_timeout(queue)
+      opts = Shoryuken.sqs_client_receive_message_opts
+      # resolving the queue's group only pays off when some receive option can carry a visibility_timeout
+      group = Shoryuken.queue_group(queue) if opts.any? { |_name, o| o && o[:visibility_timeout] }
+      options = Shoryuken.receive_message_opts_raw(queue, group)
+      (options && options[:visibility_timeout]) || Shoryuken::Client.queues(queue).visibility_timeout
+    end
   end
 end

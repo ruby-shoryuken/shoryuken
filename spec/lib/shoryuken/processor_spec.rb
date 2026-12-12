@@ -162,6 +162,91 @@ RSpec.describe Shoryuken::Processor do
       end
     end
 
+    context 'when an exception handler raises' do
+      let(:failing_handler) { ->(_error, _queue, _sqs_msg) { raise ArgumentError, 'notifier down' } }
+      let(:handled) { [] }
+      let(:recording_handler) { ->(error, handler_queue, _sqs_msg) { handled << [error.message, handler_queue] } }
+
+      before do
+        allow_any_instance_of(TestWorker).to receive(:perform).and_raise(RuntimeError, 'job failed')
+        Shoryuken.exception_handlers = [failing_handler, recording_handler]
+      end
+
+      it 'calls the next handlers and re-raises the job error' do
+        allow(Shoryuken.logger).to receive(:error)
+
+        expect { subject.process }.to raise_error(RuntimeError, 'job failed')
+        expect(handled).to eq([['job failed', queue]])
+      end
+
+      it 'logs the handler failure' do
+        messages = []
+        allow(Shoryuken.logger).to receive(:error) { |&block| messages << block.call }
+
+        expect { subject.process }.to raise_error(RuntimeError, 'job failed')
+        expect(messages).to eq(["Exception handler #{failing_handler.inspect} failed: ArgumentError: notifier down"])
+      end
+
+      it 'logs a handler object by its class name, not its state' do
+        stub_const(
+          'WebhookNotifier',
+          Class.new do
+            def initialize(url)
+              @url = url
+            end
+
+            def call(*)
+              raise IOError, 'webhook down'
+            end
+          end
+        )
+        Shoryuken.exception_handlers = [WebhookNotifier.new('https://hooks.example.com/SECRET'), recording_handler]
+        messages = []
+        allow(Shoryuken.logger).to receive(:error) { |&block| messages << block.call }
+
+        expect { subject.process }.to raise_error(RuntimeError, 'job failed')
+        expect(messages).to eq(['Exception handler WebhookNotifier failed: IOError: webhook down'])
+        expect(handled).to eq([['job failed', queue]])
+      end
+
+      it 'logs a handler object of an anonymous class by its class' do
+        handler_class = Class.new do
+          def call(*)
+            raise IOError, 'webhook down'
+          end
+        end
+        Shoryuken.exception_handlers = [handler_class.new]
+        messages = []
+        allow(Shoryuken.logger).to receive(:error) { |&block| messages << block.call }
+
+        expect { subject.process }.to raise_error(RuntimeError, 'job failed')
+        expect(messages).to eq(["Exception handler #{handler_class} failed: IOError: webhook down"])
+        expect(handler_class.to_s).to start_with('#<Class:0x')
+      end
+
+      it 'logs a handler module by its name' do
+        stub_const('FailingNotifier', Module.new)
+        FailingNotifier.define_singleton_method(:call) { |*| raise IOError, 'notifier down' }
+        Shoryuken.exception_handlers = [FailingNotifier]
+        messages = []
+        allow(Shoryuken.logger).to receive(:error) { |&block| messages << block.call }
+
+        expect { subject.process }.to raise_error(RuntimeError, 'job failed')
+        expect(messages).to eq(['Exception handler FailingNotifier failed: IOError: notifier down'])
+      end
+    end
+
+    context 'when an exception handler raises a non-StandardError' do
+      before do
+        allow_any_instance_of(TestWorker).to receive(:perform).and_raise(RuntimeError, 'job failed')
+        Shoryuken.exception_handlers = [->(_error, _queue, _sqs_msg) { raise Interrupt }]
+      end
+
+      it 'lets it propagate' do
+        expect { subject.process }.to raise_error(Interrupt)
+      end
+    end
+
     it 'does not warn when the worker leaves no Fiber scheduler set' do
       allow_any_instance_of(TestWorker).to receive(:perform)
       allow(sqs_queue).to receive(:delete_messages)
