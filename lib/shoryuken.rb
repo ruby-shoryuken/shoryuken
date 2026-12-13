@@ -102,7 +102,9 @@ if Shoryuken.active_job?
   Shoryuken::ActiveJobRegistration.register
 elsif defined?(ActiveSupport) || Gem.loaded_specs.key?('activejob')
   # Active Job may load after this gem. Its load hook lives in ActiveSupport, which Active Job itself
-  # requires, so registering there covers both require orders.
+  # requires, so registering there covers both require orders. Rails runs before_configuration before the
+  # application class body, which may name an adapter constant before ActiveJob::Base loads.
   require 'active_support'
   ActiveSupport.on_load(:active_job) { Shoryuken::ActiveJobRegistration.register }
+  ActiveSupport.on_load(:before_configuration) { Shoryuken::ActiveJobRegistration.register if Shoryuken.active_job? }
 end
