@@ -148,7 +148,8 @@ module Shoryuken
     #
     # @param strategy [Class, String, nil] a strategy class, a built-in or constant name, or nil for the default
     # @return [Class] the polling strategy class
-    # @raise [Errors::InvalidPollingStrategyError] if a String names no constant
+    # @raise [Errors::InvalidPollingStrategyError] if a String names no constant, or the value or the named
+    #   constant is not a polling strategy
     def resolve_polling_strategy(strategy)
       case strategy
       when 'WeightedRoundRobin', nil # Default case
@@ -157,12 +158,14 @@ module Shoryuken
         Polling::StrictPriority
       when String
         begin
-          Object.const_get(strategy)
+          const = Object.const_get(strategy)
         rescue NameError
           raise Errors::InvalidPollingStrategyError, "#{strategy} is not a valid polling_strategy"
         end
-      when Class
-        strategy
+
+        polling_strategy!(const)
+      else
+        polling_strategy!(strategy)
       end
     end
 
@@ -435,6 +438,31 @@ module Shoryuken
     end
 
     private
+
+    # Returns the value when it can run as a polling strategy, raising when it cannot
+    #
+    # @param value [Object] a strategy class or any other value
+    # @return [Class] the strategy class
+    # @raise [Errors::InvalidPollingStrategyError] unless the value is a polling strategy class
+    def polling_strategy!(value)
+      return value if polling_strategy_class?(value)
+
+      raise Errors::InvalidPollingStrategyError, "#{value} is not a valid polling_strategy"
+    end
+
+    # Checks whether a value is a class Shoryuken can run as a polling strategy: the launcher builds it with
+    # new(queues, delay) and the manager calls #next_queue and #messages_found on it. #active_queues is not
+    # required: only debug logging reads it, so requiring it would reject strategies that run today.
+    #
+    # @param value [Object] the value to check
+    # @return [Boolean] true when the value is a polling strategy class
+    def polling_strategy_class?(value)
+      return false unless value.is_a?(Class)
+      return false unless value.method_defined?(:next_queue) && value.method_defined?(:messages_found)
+
+      arity = value.instance_method(:initialize).arity
+      arity == 2 || (arity.negative? && arity >= -3)
+    end
 
     # Builds the queue to group index from the current groups
     #

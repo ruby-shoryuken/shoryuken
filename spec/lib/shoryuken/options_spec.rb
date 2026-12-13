@@ -167,6 +167,97 @@ RSpec.describe Shoryuken::Options do
       expect { Shoryuken.resolve_polling_strategy('NoSuchStrategy') }
         .to raise_error(Shoryuken::Errors::InvalidPollingStrategyError, /NoSuchStrategy/)
     end
+
+    it 'raises InvalidPollingStrategyError for a name or class that is not a polling strategy' do
+      expect { Shoryuken.resolve_polling_strategy('Kernel') }
+        .to raise_error(Shoryuken::Errors::InvalidPollingStrategyError, /Kernel is not a valid polling_strategy/)
+      expect { Shoryuken.resolve_polling_strategy(Kernel) }
+        .to raise_error(Shoryuken::Errors::InvalidPollingStrategyError, /Kernel is not a valid polling_strategy/)
+      expect { Shoryuken.resolve_polling_strategy(String) }
+        .to raise_error(Shoryuken::Errors::InvalidPollingStrategyError, /String is not a valid polling_strategy/)
+      expect { Shoryuken.resolve_polling_strategy(Shoryuken::Polling::BaseStrategy) }
+        .to raise_error(Shoryuken::Errors::InvalidPollingStrategyError, /BaseStrategy/)
+
+      strategy_module = Module.new do
+        def next_queue; end
+        def messages_found(_queue, _messages_found); end
+      end
+      expect { Shoryuken.resolve_polling_strategy(strategy_module) }
+        .to raise_error(Shoryuken::Errors::InvalidPollingStrategyError)
+    end
+
+    it 'raises InvalidPollingStrategyError for a class missing one of the interface methods' do
+      no_next_queue = Class.new do
+        def initialize(*); end
+
+        def messages_found(_queue, _messages_found); end
+      end
+      no_messages_found = Class.new do
+        def initialize(*); end
+
+        def next_queue; end
+      end
+
+      expect { Shoryuken.resolve_polling_strategy(no_next_queue) }
+        .to raise_error(Shoryuken::Errors::InvalidPollingStrategyError)
+      expect { Shoryuken.resolve_polling_strategy(no_messages_found) }
+        .to raise_error(Shoryuken::Errors::InvalidPollingStrategyError)
+    end
+
+    it 'accepts a class that implements the strategy interface without inheriting BaseStrategy' do
+      duck_strategy = Class.new do
+        def initialize(_queues, _delay = nil); end
+
+        def next_queue; end
+
+        def messages_found(_queue, _messages_found); end
+      end
+      stub_const('DuckPollingStrategy', duck_strategy)
+
+      expect(Shoryuken.resolve_polling_strategy(duck_strategy)).to eq(duck_strategy)
+      expect(Shoryuken.resolve_polling_strategy('DuckPollingStrategy')).to eq(duck_strategy)
+    end
+
+    it 'accepts a class only when the launcher can build it with new(queues, delay)' do
+      two_args = Class.new do
+        def initialize(_queues, _delay); end
+        def next_queue; end
+        def messages_found(_queue, _messages_found); end
+      end
+      splat_after_two = Class.new do
+        def initialize(_queues, _delay, *rest); end
+        def next_queue; end
+        def messages_found(_queue, _messages_found); end
+      end
+
+      expect(Shoryuken.resolve_polling_strategy(two_args)).to eq(two_args)
+      expect(Shoryuken.resolve_polling_strategy(splat_after_two)).to eq(splat_after_two)
+    end
+
+    it 'rejects a class the launcher cannot build with new(queues, delay)' do
+      one_arg = Class.new do
+        def initialize(_queues); end
+        def next_queue; end
+        def messages_found(_queue, _messages_found); end
+      end
+      three_args = Class.new do
+        def initialize(_queues, _delay, _extra); end
+        def next_queue; end
+        def messages_found(_queue, _messages_found); end
+      end
+      splat_after_three = Class.new do
+        def initialize(_queues, _delay, _extra, *rest); end
+        def next_queue; end
+        def messages_found(_queue, _messages_found); end
+      end
+
+      expect { Shoryuken.resolve_polling_strategy(one_arg) }
+        .to raise_error(Shoryuken::Errors::InvalidPollingStrategyError)
+      expect { Shoryuken.resolve_polling_strategy(three_args) }
+        .to raise_error(Shoryuken::Errors::InvalidPollingStrategyError)
+      expect { Shoryuken.resolve_polling_strategy(splat_after_three) }
+        .to raise_error(Shoryuken::Errors::InvalidPollingStrategyError)
+    end
   end
 
   describe '.delay works for each group' do
@@ -482,8 +573,14 @@ RSpec.describe Shoryuken::Options do
 
     context 'when set to a class' do
       before do
-        stub_const('Foo', Class.new(Shoryuken::Polling::BaseStrategy))
-        stub_const('Bar', Class.new(Shoryuken::Polling::BaseStrategy))
+        constructible = Class.new(Shoryuken::Polling::BaseStrategy) do
+          def initialize(*)
+            super()
+          end
+        end
+
+        stub_const('Foo', Class.new(constructible))
+        stub_const('Bar', Class.new(constructible))
 
         Shoryuken.options[:polling_strategy] = Foo
 
@@ -502,7 +599,13 @@ RSpec.describe Shoryuken::Options do
 
     context 'when set via add_group' do
       before do
-        stub_const('Baz', Class.new(Shoryuken::Polling::BaseStrategy))
+        constructible = Class.new(Shoryuken::Polling::BaseStrategy) do
+          def initialize(*)
+            super()
+          end
+        end
+
+        stub_const('Baz', constructible)
 
         Shoryuken.groups.clear
         Shoryuken.add_group('custom_group', 25, polling_strategy: Baz)

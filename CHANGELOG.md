@@ -1,6 +1,10 @@
 ## [Unreleased]
 
-- Fix: `shoryuken check` rejects a config whose `default` group inherits an unknown global `polling_strategy`
+- Fix: `shoryuken check` rejects a `polling_strategy` that is not a polling strategy, including one inherited
+  by the `default` group
+  - A `polling_strategy` name or class that is not a strategy (a module, or a class not buildable with
+    `new(queues, delay)` or without `#next_queue` and `#messages_found`) now fails `check` and `start` with the
+    `polling_strategy` key-path `[FAIL]` and exit 1, instead of crashing when the launcher builds the managers
   - The `default` group added with `Shoryuken.add_group('default')` without its own `polling_strategy` uses the
     global one; `check` and `start` now fail with the `polling_strategy` key-path `[FAIL]` and exit 1, the same
     form as any other unknown strategy name
