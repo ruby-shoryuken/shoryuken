@@ -23,6 +23,9 @@
     integration was registered only when Active Job was already loaded when Shoryuken loaded
   - It works when ActiveSupport is loaded or Bundler has activated `activejob` when Shoryuken loads; a plain
     Ruby process outside Bundler that loads neither still needs `require 'active_job'` first
+  - `ActiveJob::QueueAdapters::ShoryukenAdapter` and `ShoryukenConcurrentSendAdapter` also resolve in a Rails
+    `config/application.rb` class body when Shoryuken loads first, as under `shoryuken start -R`; setting
+    `config.active_job.queue_adapter` to one of them there raised `NameError`
 
 - Fix: `Shoryuken::Queue#send_messages` runs the client middleware for each message of the batch, so Active Job
   `perform_all_later` runs it too
