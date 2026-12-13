@@ -24,10 +24,19 @@ module Shoryuken
         rescue Errors::InvalidPollingStrategyError
           false
         end
+
+        # Checks whether the global strategy is in use: the default group uses it when the options set
+        # top-level queues or {Options#add_group} added that group without a strategy of its own
+        #
+        # @param data [Hash] the options
+        # @return [Boolean] true when a group resolves to the global strategy
+        def global_in_use?(data)
+          data[:queues].to_a.any? ||
+            (Shoryuken.groups.key?('default') && Shoryuken.groups['default'][:polling_strategy].nil?)
+        end
       end
 
-      # The global strategy is used only by the default group, which exists only with top-level queues
-      optional(:polling_strategy) { |value, data| data[:queues].to_a.empty? || resolvable?(value) }
+      optional(:polling_strategy) { |value, data| !global_in_use?(data) || resolvable?(value) }
 
       virtual do |data|
         groups = data[:groups]

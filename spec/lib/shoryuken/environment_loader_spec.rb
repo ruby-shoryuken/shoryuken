@@ -96,6 +96,21 @@ RSpec.describe Shoryuken::EnvironmentLoader do
           .to raise_error(Shoryuken::Errors::InvalidPollingStrategyError, /groups\.ruby_group\.polling_strategy/)
       end
     end
+
+    context 'when the default group added with add_group in a required file inherits an unknown global polling strategy' do
+      before do
+        Shoryuken.options[:polling_strategy] = 'NoSuchStrategy'
+        allow(subject).to receive(:require_workers) do
+          Shoryuken.add_group('default')
+          Shoryuken.add_queue('queue1', 1, 'default')
+        end
+      end
+
+      it 'raises with the global key path' do
+        expect { subject.load }
+          .to raise_error(Shoryuken::Errors::InvalidPollingStrategyError, /polling_strategy\W+needs to be/)
+      end
+    end
   end
 
   describe '#check' do
@@ -164,6 +179,35 @@ RSpec.describe Shoryuken::EnvironmentLoader do
         allow(subject).to receive(:require_workers) do
           Shoryuken.add_group('custom', 1, polling_strategy: 'Shoryuken::Polling::StrictPriority')
           Shoryuken.add_queue('queue1', 1, 'custom')
+        end
+      end
+
+      it 'returns no problems' do
+        expect(subject.check).to eq([])
+      end
+    end
+
+    context 'when the default group added with add_group in a required file inherits an unknown global polling strategy' do
+      before do
+        Shoryuken.options[:polling_strategy] = 'NoSuchStrategy'
+        allow(subject).to receive(:require_workers) do
+          Shoryuken.add_group('default')
+          Shoryuken.add_queue('queue1', 1, 'default')
+        end
+      end
+
+      it 'raises with the global key path' do
+        expect { subject.check }
+          .to raise_error(Shoryuken::Errors::InvalidPollingStrategyError, /polling_strategy\W+needs to be/)
+      end
+    end
+
+    context 'when the default group added with add_group has its own strategy and the global one is unknown' do
+      before do
+        Shoryuken.options[:polling_strategy] = 'NoSuchStrategy'
+        allow(subject).to receive(:require_workers) do
+          Shoryuken.add_group('default', 1, polling_strategy: 'Shoryuken::Polling::StrictPriority')
+          Shoryuken.add_queue('queue1', 1, 'default')
         end
       end
 
@@ -751,6 +795,18 @@ RSpec.describe Shoryuken::EnvironmentLoader do
       )
     end
 
+    it 'logs the same warning from check without returning it as a problem' do
+      allow(Shoryuken.worker_registry).to receive(:queues).and_return(%w[queue1 queue2])
+
+      expect(subject.check).to eq([])
+
+      expect(warnings).to include(
+        'Total concurrency 7 is larger than the ActiveRecord connection pool size 5, so jobs that use the ' \
+          'database can fail with ActiveRecord::ConnectionTimeoutError. Set max_connections (pool before Rails 8.1) ' \
+          'in config/database.yml to at least 7, for example through RAILS_MAX_THREADS, or lower the concurrency'
+      )
+    end
+
     context 'when the pool is as large as the total concurrency' do
       let(:connection_pool) { instance_double('ActiveRecord::ConnectionAdapters::ConnectionPool', size: 7) }
 
@@ -768,6 +824,12 @@ RSpec.describe Shoryuken::EnvironmentLoader do
         expect(ActiveRecord::Base).not_to receive(:connection_pool)
 
         subject.load
+      end
+
+      it 'does not check the pool from check' do
+        expect(ActiveRecord::Base).not_to receive(:connection_pool)
+
+        subject.check
       end
     end
 

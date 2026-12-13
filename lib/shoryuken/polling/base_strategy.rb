@@ -14,8 +14,9 @@ module Shoryuken
     #
     # @example Implementing a custom polling strategy
     #   class CustomStrategy < BaseStrategy
-    #     def initialize(queues)
+    #     def initialize(queues, delay = nil)
     #       @queues = queues
+    #       @delay = delay
     #     end
     #
     #     def next_queue

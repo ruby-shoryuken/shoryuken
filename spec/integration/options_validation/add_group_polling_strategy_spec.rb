@@ -13,7 +13,7 @@
 
 setup_sqs
 
-MESSAGE = 'needs to be WeightedRoundRobin, StrictPriority or the name of a defined class'
+MESSAGE = 'needs to be WeightedRoundRobin, StrictPriority or the name of a defined polling strategy class'
 
 def write_boot_file(dir, queue, marker, strategy)
   boot_file = File.join(dir, "#{DT.uuid}.rb")

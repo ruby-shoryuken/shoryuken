@@ -4,7 +4,8 @@
 # and keeps that value until restart.
 #
 # Each job runs 2.5s with auto_visibility_timeout. After the queue VisibilityTimeout changes from 2s to 4s, the next
-# job is still extended by 2s and Timing still warns that it exceeded the 2s visibility timeout.
+# job is still extended by 2s. Timing skips the comparison for auto_visibility_timeout workers, so it neither reads
+# the timeout nor warns.
 
 module QueueAttributesSpy
   def get_queue_attributes(params = {}, options = {})
@@ -56,7 +57,7 @@ with_queue_and_dir(attributes: { 'VisibilityTimeout' => '2' }) do |queue, _dir|
 
   changed = false
   poll_queues_until(timeout: 30) do
-    # Timing reads the visibility timeout before it logs "completed in: "
+    # 'completed in: ' means the first job already read and cached the timeout; the change must not affect extensions
     if !changed && log.string.include?('completed in: ')
       Shoryuken::Client.sqs.set_queue_attributes(queue_url: sqs_queue.url, attributes: { 'VisibilityTimeout' => '4' })
       sqs_queue.send_message(message_body: 'second')
@@ -73,5 +74,6 @@ with_queue_and_dir(attributes: { 'VisibilityTimeout' => '2' }) do |queue, _dir|
   assert(extensions['first'].any?, "'first' must be extended, got #{extensions}")
   assert(extensions['second'].any?, "'second' must be extended, got #{extensions}")
   assert(extensions.values.flatten.all?(2), "extensions must keep the cached 2s, got #{extensions}")
-  assert_equal(2, log.string.scan('exceeded the queue visibility timeout by').size, log.string)
+  warnings = log.string.scan(/exceeded the (?:queue )?visibility timeout by \d+(?:\.\d+)? ms/)
+  assert_equal(0, warnings.size, "auto_visibility_timeout jobs must not warn, got: #{log.string}")
 end

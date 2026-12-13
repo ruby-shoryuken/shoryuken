@@ -54,7 +54,7 @@ module Shoryuken
         worker_perform.call
       end
     rescue Exception => e
-      Array(Shoryuken.exception_handlers).each { |handler| handler.call(e, queue, sqs_msg) }
+      Array(Shoryuken.exception_handlers).each { |handler| call_exception_handler(handler, e) }
 
       raise
     ensure
@@ -62,6 +62,26 @@ module Shoryuken
     end
 
     private
+
+    # Calls an exception handler and logs its own failure, so the remaining handlers still run and the job error is
+    # re-raised
+    #
+    # @param handler [#call] the exception handler
+    # @param error [Exception] the error the job raised
+    # @return [void]
+    def call_exception_handler(handler, error)
+      handler.call(error, queue, sqs_msg)
+    rescue StandardError => e
+      logger.error { "Exception handler #{exception_handler_label(handler)} failed: #{e.class}: #{e.message}" }
+    end
+
+    # Names an exception handler for the log without its state: a handler object can hold a token or a webhook URL
+    #
+    # @param handler [#call] the exception handler
+    # @return [String] the module name or the Proc location, otherwise the handler's class
+    def exception_handler_label(handler)
+      handler.is_a?(Module) || handler.is_a?(Proc) ? handler.inspect : handler.class.to_s
+    end
 
     # Sets back the Fiber scheduler of the thread when the job left another one set: the next job on this pooled thread
     # would run under it, and Async's `Sync` would wait on a scheduler that never runs
