@@ -1,18 +1,20 @@
 name: Specs
 on:
-  - push
-  - pull_request
+  push:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
 permissions:
   contents: read
 jobs:
   # Docs-only changes skip the jobs below; CI Success still reports success
   changes:
+    if: github.event.pull_request.draft != true
     uses: ./.github/workflows/ci_changes.yml
 
   specs:
     name: Specs
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: (needs.changes.outputs.code == 'true') && github.event.pull_request.draft != true
     strategy:
       matrix:
         ruby: ['3.3', '3.4', '4.0', '4.1.0-preview1']
@@ -58,7 +60,7 @@ jobs:
   integrations:
     name: Integrations
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: (needs.changes.outputs.code == 'true') && github.event.pull_request.draft != true
     strategy:
       matrix:
         ruby: ['3.3', '3.4', '4.0', '4.1.0-preview1']
@@ -98,7 +100,7 @@ jobs:
     name: CI Success
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    if: always()
+    if: (always()) && github.event.pull_request.draft != true
     needs:
       - changes
       - specs
