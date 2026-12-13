@@ -240,6 +240,11 @@ RSpec.describe Shoryuken::Options do
         def next_queue; end
         def messages_found(_queue, _messages_found); end
       end
+      one_optional = Class.new do
+        def initialize(_queues = nil); end
+        def next_queue; end
+        def messages_found(_queue, _messages_found); end
+      end
       three_args = Class.new do
         def initialize(_queues, _delay, _extra); end
         def next_queue; end
@@ -251,12 +256,80 @@ RSpec.describe Shoryuken::Options do
         def messages_found(_queue, _messages_found); end
       end
 
-      expect { Shoryuken.resolve_polling_strategy(one_arg) }
-        .to raise_error(Shoryuken::Errors::InvalidPollingStrategyError)
-      expect { Shoryuken.resolve_polling_strategy(three_args) }
-        .to raise_error(Shoryuken::Errors::InvalidPollingStrategyError)
-      expect { Shoryuken.resolve_polling_strategy(splat_after_three) }
-        .to raise_error(Shoryuken::Errors::InvalidPollingStrategyError)
+      [one_arg, one_optional, three_args, splat_after_three].each do |klass|
+        expect { Shoryuken.resolve_polling_strategy(klass) }
+          .to raise_error(Shoryuken::Errors::InvalidPollingStrategyError)
+      end
+    end
+
+    it 'rejects a class whose initialize keywords the launcher cannot pass' do
+      keyword_default = Class.new do
+        def initialize(_queues, _opts: {}); end
+        def next_queue; end
+        def messages_found(_queue, _messages_found); end
+      end
+      keyword_rest = Class.new do
+        def initialize(_queues, **_kwargs); end
+        def next_queue; end
+        def messages_found(_queue, _messages_found); end
+      end
+      keywords_only = Class.new do
+        def initialize(_queues: nil, _delay: nil); end
+        def next_queue; end
+        def messages_found(_queue, _messages_found); end
+      end
+      keyword_required = Class.new do
+        def initialize(_queues, _delay, _mode:); end
+        def next_queue; end
+        def messages_found(_queue, _messages_found); end
+      end
+
+      [keyword_default, keyword_rest, keywords_only, keyword_required].each do |klass|
+        expect { Shoryuken.resolve_polling_strategy(klass) }
+          .to raise_error(Shoryuken::Errors::InvalidPollingStrategyError)
+      end
+    end
+
+    it 'accepts a class that forwards unknown methods to a strategy' do
+      delegator = Class.new(SimpleDelegator) do
+        def initialize(queues, delay)
+          super(Shoryuken::Polling::WeightedRoundRobin.new(queues, delay))
+        end
+      end
+      proxy = Class.new do
+        def initialize(queues, _delay)
+          @inner = Shoryuken::Polling::StrictPriority.new(queues)
+        end
+
+        def method_missing(name, *args, &block)
+          @inner.public_send(name, *args, &block)
+        end
+
+        def respond_to_missing?(name, include_private = false)
+          @inner.respond_to?(name, include_private) || super
+        end
+      end
+
+      expect(Shoryuken.resolve_polling_strategy(delegator)).to eq(delegator)
+      expect(Shoryuken.resolve_polling_strategy(proxy)).to eq(proxy)
+      expect(delegator.new(['q'], 1.0).next_queue.name).to eq('q')
+    end
+
+    it 'accepts a class that builds its instances with its own new' do
+      factory = Class.new do
+        class << self
+          def new(queues, delay)
+            Shoryuken::Polling::WeightedRoundRobin.new(queues, delay)
+          end
+        end
+
+        def next_queue; end
+
+        def messages_found(_queue, _messages_found); end
+      end
+
+      expect(Shoryuken.resolve_polling_strategy(factory)).to eq(factory)
+      expect(factory.new(['q'], 1.0).next_queue.name).to eq('q')
     end
   end
 
