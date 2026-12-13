@@ -7,7 +7,10 @@ module Shoryuken
     # Worker list of a queue without registered workers
     NO_WORKERS = [].freeze
 
-    private_constant :NO_WORKERS
+    # Name of the Active Job wrapper, compared by name so that Active Job does not have to be loaded
+    JOB_WRAPPER_NAME = 'Shoryuken::ActiveJob::JobWrapper'
+
+    private_constant :NO_WORKERS, :JOB_WRAPPER_NAME
 
     # Initializes a new DefaultWorkerRegistry with empty workers hashes
     def initialize
@@ -58,7 +61,13 @@ module Shoryuken
 
         if class_name
           Shoryuken.logger.warn do
-            "#{class_name} from the shoryuken_class message attribute is not a worker registered for a queue, " +
+            reason = if class_name == JOB_WRAPPER_NAME
+                       "is not registered for #{queue}"
+                     else
+                       'is not a worker registered for a queue'
+                     end
+
+            "#{class_name} from the shoryuken_class message attribute #{reason}, " +
               (worker_class ? "using #{worker_class} registered for #{queue}" : "and no worker is registered for #{queue}")
           end
         end
@@ -117,7 +126,7 @@ module Shoryuken
     def dispatchable?(queue, worker_class)
       return false unless worker_class.is_a?(Class) && worker_class.include?(Shoryuken::Worker)
 
-      if worker_class.name == 'Shoryuken::ActiveJob::JobWrapper'
+      if worker_class.name == JOB_WRAPPER_NAME
         queue_workers = @all_workers[queue] || NO_WORKERS
 
         return queue_workers.empty? || queue_workers.any? { |registered| same_worker?(registered, worker_class) }

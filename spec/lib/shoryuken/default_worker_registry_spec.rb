@@ -228,6 +228,20 @@ RSpec.describe Shoryuken::DefaultWorkerRegistry do
           subject.register_worker('jobs', Shoryuken::ActiveJob::JobWrapper)
           expect(subject.fetch_worker('default', message)).to be_instance_of(TestWorker)
         end
+
+        it 'logs a warning that it is not registered for that queue' do
+          allow(Shoryuken.logger).to receive(:warn).and_call_original
+          subject.register_worker('jobs', Shoryuken::ActiveJob::JobWrapper)
+
+          subject.fetch_worker('default', message)
+
+          expect(Shoryuken.logger).to have_received(:warn) do |&block|
+            expect(block.call).to eq(
+              'Shoryuken::ActiveJob::JobWrapper from the shoryuken_class message attribute is not registered for ' \
+              'default, using TestWorker registered for default'
+            )
+          end
+        end
       end
 
       context 'a worker class name is not included in the message attributes' do

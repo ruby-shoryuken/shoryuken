@@ -38,6 +38,10 @@ describe 'Shoryuken::Util' do
       it 'returns the name of the worker that runs instead of the wrapper' do
         expect(subject.worker_name(TestWorker, sqs_msg, body)).to eq 'TestWorker'
       end
+
+      it 'returns the wrapper name when the body is not a Hash' do
+        expect(subject.worker_name(Shoryuken::ActiveJob::JobWrapper, sqs_msg, 'x')).to eq 'Shoryuken::ActiveJob::JobWrapper'
+      end
     end
 
     context 'when has not integration with ActiveJob' do
