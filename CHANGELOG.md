@@ -76,6 +76,18 @@
 - Fix: the process removes its pidfile (`-P`, `pidfile:`) when it exits, if the file still holds its pid; a stopped or
   failed process left a dead pid in it
 
+- Breaking: A message runs the worker class named in its `shoryuken_class` attribute only when that class is a
+  worker registered for a queue (by its own `shoryuken_options`, for its `queue` or `default`, or by
+  `Shoryuken.register_worker`), and `Shoryuken::ActiveJob::JobWrapper` only on a queue it is registered for or a queue
+  with no registered worker
+  - Otherwise the message runs the worker registered for its queue, and a warning names the class. A class that is
+    not a worker is never instantiated
+  - A worker that is not registered for any queue must be registered for one of them. This includes a subclass that
+    inherits its queue and does not call `shoryuken_options` itself
+  - `JobWrapper` is registered for `default` when it loads and for a job's queue when the process sends that job. A
+    process that runs jobs from another queue that also has a registered worker, without sending jobs to that queue,
+    passes the jobs' messages to that worker
+
 - Enhancement: `shoryuken start -R` and `shoryuken check -R` log a warning when the total concurrency of all
   groups is larger than the ActiveRecord connection pool, naming both numbers and `max_connections` (`pool` before
   Rails 8.1)
