@@ -43,9 +43,11 @@ with_queue_and_dir do |queue, dir|
   status, output = run_shoryuken_until_exit('-C', config_file, '-r', boot_file)
 
   refute(status.success?, "the process must fail to start, got: #{output}")
-  assert_includes(output, 'Shoryuken::Errors::InvalidConfigurationError', "got: #{output}")
-  assert_includes(output, 'TypoWorker.auto_delte', "got: #{output}")
-  assert_includes(output, 'is not a known worker option', "got: #{output}")
+  assert_includes(
+    output,
+    '[FAIL] TypoWorker.auto_delte is not a known worker option (Shoryuken::Errors::InvalidConfigurationError)',
+    "got: #{output}"
+  )
   refute(output.include?('Starting'), "the process must not start, got: #{output}")
 
   refute(File.exist?(marker), 'no message must be processed')

@@ -656,11 +656,14 @@ module Shoryuken
 
       # Prints a failure message to stderr and optionally exits
       #
+      # Each line of the message gets its own `[FAIL]` prefix: contract errors and `check`
+      # problems report several problems, one per line.
+      #
       # @param msg [String] the failure message
       # @param quit [Boolean] whether to exit the program
       # @return [void]
       def fail_task(msg, quit: true)
-        say_failure "[FAIL] #{msg}"
+        say_failure msg.lines.map { |line| "[FAIL] #{line.chomp}" }.join("\n")
         exit(1) if quit
       end
 

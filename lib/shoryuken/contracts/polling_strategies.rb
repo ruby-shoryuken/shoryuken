@@ -57,7 +57,11 @@ module Shoryuken
       # @return [Boolean] true
       # @raise [Errors::InvalidPollingStrategyError] when a strategy name does not resolve
       def validate!(data, scope: [])
-        super(data, Errors::InvalidPollingStrategyError, scope: scope)
+        result = call(data, scope: scope)
+
+        raise Errors::InvalidPollingStrategyError, Base.format_errors(result.errors) unless result.success?
+
+        true
       end
     end
   end

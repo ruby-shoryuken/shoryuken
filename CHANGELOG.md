@@ -179,7 +179,7 @@
   - `Shoryuken::Errors::InvalidPollingStrategyError` is now a subclass of `Shoryuken::Errors::InvalidConfigurationError`
 
 - Change: `shoryuken start` prints an invalid option (`Shoryuken::Errors::InvalidConfigurationError` or a subclass) to
-  stderr as `[FAIL] <message> (<error class>)` and exits 1, without a backtrace
+  stderr as `[FAIL] <message> (<error class>)`, one line per invalid option, and exits 1, without a backtrace
 
 - Breaking: ActiveJob `set(wait:)` and `set(wait_until:)` round a delay up to whole seconds, as a raw worker
   `perform_in`/`perform_at` does, so a job never runs earlier than asked

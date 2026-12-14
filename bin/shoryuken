@@ -55,7 +55,7 @@ module Shoryuken
         raise unless e.is_a?(Shoryuken::Errors::InvalidConfigurationError) ||
                      (Shoryuken.options[:daemon] && Process.pid == launching_pid)
 
-        say_failure "[FAIL] #{e.message} (#{e.class})"
+        e.message.each_line { |line| say_failure "[FAIL] #{line.chomp} (#{e.class})" }
         exit 1
       end
 
