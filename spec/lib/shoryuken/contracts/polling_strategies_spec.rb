@@ -60,9 +60,11 @@ RSpec.describe Shoryuken::Contracts::PollingStrategies do
   it 'raises InvalidPollingStrategyError, an InvalidConfigurationError, naming every unknown name' do
     opts = { polling_strategy: 'NoSuchStrategy', queues: ['q1'], groups: { custom: { polling_strategy: 'NoSuchStrategy' } } }
 
+    message = 'needs to be WeightedRoundRobin, StrictPriority or the name of a defined polling strategy class'
+
     expect { described_class.new.validate!(opts) }.to raise_error(
       Shoryuken::Errors::InvalidPollingStrategyError,
-      /polling_strategy.*groups\.custom\.polling_strategy.*the name of a defined polling strategy class/
+      "polling_strategy #{message}\ngroups.custom.polling_strategy #{message}"
     )
     expect(Shoryuken::Errors::InvalidPollingStrategyError.ancestors)
       .to include(Shoryuken::Errors::InvalidConfigurationError)
