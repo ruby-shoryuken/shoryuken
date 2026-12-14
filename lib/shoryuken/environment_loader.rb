@@ -78,39 +78,40 @@ module Shoryuken
     # Loads the environment including queues and workers
     #
     # @return [void]
-    # @raise [Errors::InvalidConfigurationError] if an option has an invalid value
+    # @raise [Errors::InvalidConfigurationError] if an option has an invalid value or a default worker option key
+    #   is not a String
     # @raise [Errors::InvalidPollingStrategyError] if a polling strategy name does not resolve
     def load
       validate_options
       load_queues_and_workers
       validate_polling_strategies
+      validate_default_worker_options
       validate_queues
       validate_workers
       validate_database_pool if load_rails?
     end
 
     # Loads and validates the environment like {#load}, without starting to process, and returns as problems what
-    # {#load} only logs as warnings: no queues at all, queues without a worker, workers whose perform cannot take
-    # the message and its body, and non-String keys in {Shoryuken::Options#default_worker_options}. The ActiveRecord
-    # connection pool warning of {#load} is logged here too, not returned as a problem, so it does not change the
-    # exit status
+    # {#load} only logs as warnings: no queues at all, queues without a worker and workers whose perform cannot take
+    # the message and its body. The ActiveRecord connection pool warning of {#load} is logged here too, not returned
+    # as a problem, so it does not change the exit status
     #
     # @return [Array<String>] the problems found, empty when the configuration is valid
-    # @raise [Shoryuken::Errors::BaseError] when an option has an invalid value, a daemon has no logfile or a queue does
-    #   not exist
+    # @raise [Shoryuken::Errors::BaseError] when an option has an invalid value, a default worker option key is not
+    #   a String, a daemon has no logfile or a queue does not exist
     def check
       validate_options
       validate_logfile
       load_queues_and_workers
       validate_polling_strategies
+      validate_default_worker_options
 
       return ['No queues supplied'] if Shoryuken.ungrouped_queues.empty?
 
       validate_queues
       validate_database_pool if load_rails?
 
-      queues_without_workers.map { |queue| "No worker supplied for #{queue}" } +
-        worker_perform_problems + default_worker_options_problems
+      queues_without_workers.map { |queue| "No worker supplied for #{queue}" } + worker_perform_problems
     end
 
     # Validates what a daemon can check before it forks: the option values and its logfile
@@ -362,8 +363,7 @@ module Shoryuken
       end
     end
 
-    # Validates that all queues have registered workers, that each worker's perform takes the message and body, and
-    # that the default worker options have String keys
+    # Validates that all queues have registered workers and that each worker's perform takes the message and body
     #
     # @return [void]
     def validate_workers
@@ -372,10 +372,6 @@ module Shoryuken
       end
 
       worker_perform_problems.each do |problem|
-        Shoryuken.logger.warn { problem }
-      end
-
-      default_worker_options_problems.each do |problem|
         Shoryuken.logger.warn { problem }
       end
     end
@@ -389,6 +385,17 @@ module Shoryuken
                .flat_map { |queue| checked_workers(Shoryuken.worker_registry.workers(queue)) }
                .uniq
                .filter_map { |worker_class| worker_perform_problem(worker_class) }
+    end
+
+    # Validates that the keys of the global default worker options are Strings
+    #
+    # @return [void]
+    # @raise [Errors::InvalidConfigurationError] if a key of the default worker options is not a String
+    def validate_default_worker_options
+      problems = default_worker_options_problems
+      return if problems.empty?
+
+      raise Errors::InvalidConfigurationError, problems.join("\n")
     end
 
     # Returns a problem for each key of the global default worker options that is not a String: workers read these

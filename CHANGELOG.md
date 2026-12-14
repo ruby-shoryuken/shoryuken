@@ -1,13 +1,15 @@
 ## [Unreleased]
 
-- Breaking: `shoryuken check` fails, and `shoryuken start` logs a warning, for a key of
-  `Shoryuken.default_worker_options` that is not a String
+- Breaking: `shoryuken check` and `shoryuken start` fail for a key of `Shoryuken.default_worker_options` that is not
+  a String
   - Workers read these options with String keys, so `Shoryuken.default_worker_options = { auto_delete: true }` and
     `Shoryuken.default_worker_options[:auto_delete] = true` were ignored without a warning
   - `[FAIL] Shoryuken.default_worker_options takes String keys only: use 'auto_delete' instead of the Symbol key`
-    for a Symbol key; `start` logs the same message as a warning and still boots
-  - `check` now exits 1 for a configuration that passed it before; keys written after the CLI has booted, or in a
-    process that runs neither `check` nor `start`, are not checked
+    for a Symbol key
+  - Both commands now exit 1 for a configuration that passed `check` and booted before; `shoryuken start -d` fails
+    the same way, and `Shoryuken::EnvironmentLoader.load_for_rails_console` raises
+    `Shoryuken::Errors::InvalidConfigurationError`; keys written after the CLI has booted, or in a process that runs
+    neither `check` nor `start`, are not checked
 
 - Fix: `shoryuken check` rejects a `polling_strategy` that is not a polling strategy, including one inherited
   by the `default` group
