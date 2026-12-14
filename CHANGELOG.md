@@ -9,7 +9,12 @@
   - `check` now exits 1 for a configuration that passed it before; keys written after the CLI has booted, or in a
     process that runs neither `check` nor `start`, are not checked
 
-- Fix: `shoryuken check` rejects a config whose `default` group inherits an unknown global `polling_strategy`
+- Fix: `shoryuken check` rejects a `polling_strategy` that is not a polling strategy, including one inherited
+  by the `default` group
+  - A `polling_strategy` name or class that is not a strategy (a module, or a class that `new(queues, delay)`
+    cannot build or that does not answer `#next_queue` and `#messages_found`) now fails `check` and `start`
+    with the `polling_strategy` key-path `[FAIL]` and exit 1, instead of crashing when the launcher builds the
+    managers
   - The `default` group added with `Shoryuken.add_group('default')` without its own `polling_strategy` uses the
     global one; `check` and `start` now fail with the `polling_strategy` key-path `[FAIL]` and exit 1, the same
     form as any other unknown strategy name
@@ -32,6 +37,9 @@
     integration was registered only when Active Job was already loaded when Shoryuken loaded
   - It works when ActiveSupport is loaded or Bundler has activated `activejob` when Shoryuken loads; a plain
     Ruby process outside Bundler that loads neither still needs `require 'active_job'` first
+  - `ActiveJob::QueueAdapters::ShoryukenAdapter` and `ShoryukenConcurrentSendAdapter` also resolve in a Rails
+    `config/application.rb` class body when Shoryuken loads first, as under `shoryuken start -R`; setting
+    `config.active_job.queue_adapter` to one of them there raised `NameError`
 
 - Fix: `Shoryuken::Queue#send_messages` runs the client middleware for each message of the batch, so Active Job
   `perform_all_later` runs it too
@@ -76,6 +84,18 @@
 
 - Fix: the process removes its pidfile (`-P`, `pidfile:`) when it exits, if the file still holds its pid; a stopped or
   failed process left a dead pid in it
+
+- Breaking: A message runs the worker class named in its `shoryuken_class` attribute only when that class is a
+  worker registered for a queue (by its own `shoryuken_options`, for its `queue` or `default`, or by
+  `Shoryuken.register_worker`), and `Shoryuken::ActiveJob::JobWrapper` only on a queue it is registered for or a queue
+  with no registered worker
+  - Otherwise the message runs the worker registered for its queue, and a warning names the class. A class that is
+    not a worker is never instantiated
+  - A worker that is not registered for any queue must be registered for one of them. This includes a subclass that
+    inherits its queue and does not call `shoryuken_options` itself
+  - `JobWrapper` is registered for `default` when it loads and for a job's queue when the process sends that job. A
+    process that runs jobs from another queue that also has a registered worker, without sending jobs to that queue,
+    passes the jobs' messages to that worker
 
 - Enhancement: `shoryuken start -R` and `shoryuken check -R` log a warning when the total concurrency of all
   groups is larger than the ActiveRecord connection pool, naming both numbers and `max_connections` (`pool` before

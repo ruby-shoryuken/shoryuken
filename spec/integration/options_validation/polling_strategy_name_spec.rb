@@ -18,7 +18,7 @@
 
 setup_sqs
 
-MESSAGE = 'needs to be WeightedRoundRobin, StrictPriority or the name of a defined class'
+MESSAGE = 'needs to be WeightedRoundRobin, StrictPriority or the name of a defined polling strategy class'
 
 def write_config(dir, config)
   config_file = File.join(dir, "#{DT.uuid}.yml")

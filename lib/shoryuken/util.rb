@@ -58,14 +58,7 @@ module Shoryuken
     # @param body [Object, nil] the parsed message body
     # @return [String] the worker display name
     def worker_name(worker_class, sqs_msg, body = nil)
-      if Shoryuken.active_job? \
-          && !sqs_msg.is_a?(Array) \
-          && sqs_msg.message_attributes \
-          && sqs_msg.message_attributes['shoryuken_class'] \
-          && sqs_msg.message_attributes['shoryuken_class'][:string_value] \
-          == 'Shoryuken::ActiveJob::JobWrapper' \
-          && body
-
+      if worker_class.name == 'Shoryuken::ActiveJob::JobWrapper' && !sqs_msg.is_a?(Array) && body.is_a?(Hash)
         "ActiveJob/#{body['job_class']}"
       else
         worker_class.to_s
