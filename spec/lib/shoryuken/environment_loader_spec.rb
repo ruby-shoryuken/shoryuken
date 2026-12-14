@@ -765,6 +765,99 @@ RSpec.describe Shoryuken::EnvironmentLoader do
     end
   end
 
+  describe 'default worker option key checks' do
+    let(:contract) { instance_double(Shoryuken::Contracts::Options, validate!: nil) }
+    let(:worker_class) do
+      Class.new do
+        include Shoryuken::Worker
+
+        def perform(_sqs_msg, _body); end
+      end
+    end
+
+    before do
+      Shoryuken.groups.clear
+      Shoryuken.options[:groups] = nil
+      Shoryuken.options[:queues] = %w[queue1]
+      allow(Shoryuken::Contracts::Options).to receive(:new).and_return(contract)
+      allow(subject).to receive(:prefix_active_job_queue_names)
+      allow(subject).to receive(:require_workers)
+      allow(subject).to receive(:validate_queues)
+      allow(Shoryuken).to receive(:active_job?).and_return(false)
+      allow(Shoryuken.worker_registry).to receive(:queues).and_return(%w[queue1])
+      allow(Shoryuken.worker_registry).to receive(:workers).with('queue1').and_return([worker_class])
+    end
+
+    context 'when a Symbol key is set with default_worker_options=' do
+      before { Shoryuken.default_worker_options = { 'queue' => 'default', auto_delete: true } }
+
+      it 'fails check naming the key' do
+        expect { subject.check }.to raise_error(
+          Shoryuken::Errors::InvalidConfigurationError,
+          "Shoryuken.default_worker_options takes String keys only: use 'auto_delete' instead of the Symbol key"
+        )
+      end
+    end
+
+    context 'when a Symbol key is written into the defaults' do
+      before { Shoryuken.default_worker_options[:auto_delete] = true }
+
+      it 'fails check naming the key' do
+        expect { subject.check }.to raise_error(
+          Shoryuken::Errors::InvalidConfigurationError,
+          "Shoryuken.default_worker_options takes String keys only: use 'auto_delete' instead of the Symbol key"
+        )
+      end
+    end
+
+    context 'when the defaults hold two non-String keys' do
+      before { Shoryuken.default_worker_options = { auto_delete: true, 1 => 'x' } }
+
+      it 'fails check with one line per key, naming its class' do
+        expect { subject.check }.to raise_error(
+          Shoryuken::Errors::InvalidConfigurationError,
+          "Shoryuken.default_worker_options takes String keys only: use 'auto_delete' instead of the Symbol key\n" \
+          "Shoryuken.default_worker_options takes String keys only: use '1' instead of the Integer key"
+        )
+      end
+    end
+
+    context 'when the defaults hold only String keys' do
+      before { Shoryuken.default_worker_options = { 'queue' => 'default', 'auto_delete' => true } }
+
+      it 'passes check' do
+        expect(subject.check).to eq([])
+      end
+    end
+
+    context 'when the defaults are the shipped ones' do
+      it 'passes check' do
+        expect(subject.check).to eq([])
+      end
+    end
+
+    context 'when a Symbol key is set and the environment loads' do
+      before { Shoryuken.default_worker_options[:auto_delete] = true }
+
+      it 'fails the load naming the key and logs no warning' do
+        expect(Shoryuken.logger).not_to receive(:warn)
+
+        expect { subject.load }.to raise_error(
+          Shoryuken::Errors::InvalidConfigurationError,
+          "Shoryuken.default_worker_options takes String keys only: use 'auto_delete' instead of the Symbol key"
+        )
+      end
+    end
+
+    context 'when the environment loads with String keys' do
+      before { Shoryuken.default_worker_options = { 'queue' => 'default', 'auto_delete' => true } }
+
+      it 'does not raise' do
+        expect { subject.load }.not_to raise_error
+      end
+    end
+  end
+
   describe 'database pool check' do
     subject { described_class.new(rails: true) }
 
