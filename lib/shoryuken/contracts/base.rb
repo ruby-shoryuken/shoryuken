@@ -18,9 +18,8 @@ module Shoryuken
 
         # Formats contract errors into one "<key path> <message>" line per error
         #
-        # The contract result carries its errors as a Hash, whose Ruby `Hash#inspect` form
-        # differs between Ruby versions and prints every error on one line, so the raised
-        # message is built here instead of from the Hash.
+        # The contract result carries its errors as a Hash, whose Ruby `Hash#inspect` form differs between Ruby versions
+        # and prints every error on one line, so the raised message is built here instead of from the Hash.
         #
         # @param errors [Hash{Symbol => String}] error messages keyed by the dotted key path
         # @return [String] the error lines, joined with a newline
