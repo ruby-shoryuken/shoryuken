@@ -36,12 +36,35 @@ RSpec.describe Shoryuken::Contracts::PollingStrategies do
       .to eq([:'groups.custom.polling_strategy'])
   end
 
+  it 'rejects a name or class that is not a polling strategy, globally and in a group' do
+    expect(errors({ polling_strategy: 'Kernel', queues: ['q1'] }).keys).to eq([:polling_strategy])
+    expect(errors({ polling_strategy: String, queues: ['q1'] }).keys).to eq([:polling_strategy])
+    expect(errors({ groups: { custom: { polling_strategy: 'Kernel' } } }).keys)
+      .to eq([:'groups.custom.polling_strategy'])
+  end
+
+  it 'accepts a class that implements the strategy interface without inheriting BaseStrategy' do
+    duck_strategy = Class.new do
+      def initialize(_queues, _delay = nil); end
+
+      def next_queue; end
+
+      def messages_found(_queue, _messages_found); end
+    end
+    stub_const('DuckPollingStrategy', duck_strategy)
+
+    expect(errors({ polling_strategy: duck_strategy, queues: ['q1'] })).to be_empty
+    expect(errors({ groups: { custom: { polling_strategy: 'DuckPollingStrategy' } } })).to be_empty
+  end
+
   it 'raises InvalidPollingStrategyError, an InvalidConfigurationError, naming every unknown name' do
     opts = { polling_strategy: 'NoSuchStrategy', queues: ['q1'], groups: { custom: { polling_strategy: 'NoSuchStrategy' } } }
 
+    message = 'needs to be WeightedRoundRobin, StrictPriority or the name of a defined polling strategy class'
+
     expect { described_class.new.validate!(opts) }.to raise_error(
       Shoryuken::Errors::InvalidPollingStrategyError,
-      /polling_strategy.*groups\.custom\.polling_strategy.*the name of a defined class/
+      "polling_strategy #{message}\ngroups.custom.polling_strategy #{message}"
     )
     expect(Shoryuken::Errors::InvalidPollingStrategyError.ancestors)
       .to include(Shoryuken::Errors::InvalidConfigurationError)

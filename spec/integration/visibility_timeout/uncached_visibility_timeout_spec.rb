@@ -3,8 +3,8 @@
 # This spec tests that by default (cache_visibility_timeout off) Shoryuken reads the queue VisibilityTimeout from
 # SQS for every message, so a change on the queue applies to the next job without a restart.
 #
-# Each job runs 2.5s with auto_visibility_timeout. AutoExtendVisibility reads it when a job starts and Timing after it
-# ends. A job that runs past the visibility timeout logs an "exceeded the queue visibility timeout" warning.
+# Each job runs 2.5s with auto_visibility_timeout. AutoExtendVisibility reads the timeout when a job starts. Timing
+# skips the comparison for auto_visibility_timeout workers, so it neither reads the timeout nor warns.
 
 module QueueAttributesSpy
   def get_queue_attributes(params = {}, options = {})
@@ -56,7 +56,7 @@ with_queue_and_dir(attributes: { 'VisibilityTimeout' => '2' }) do |queue, _dir|
 
   changed = false
   poll_queues_until(timeout: 30) do
-    # Timing reads the visibility timeout before it logs "completed in: "
+    # 'completed in: ' marks the end of the first job, so the next job's read sees the new attribute
     if !changed && log.string.include?('completed in: ')
       Shoryuken::Client.sqs.set_queue_attributes(queue_url: sqs_queue.url, attributes: { 'VisibilityTimeout' => '4' })
       sqs_queue.send_message(message_body: 'second')
@@ -69,12 +69,12 @@ with_queue_and_dir(attributes: { 'VisibilityTimeout' => '2' }) do |queue, _dir|
   reads = DT[:attribute_reads].count(sqs_queue.url)
   extensions = DT[:extensions].group_by(&:first).transform_values { |pairs| pairs.map(&:last) }
 
-  assert_equal(4, reads, "the visibility timeout must be read twice per message, got #{reads} GetQueueAttributes calls")
+  assert_equal(2, reads, "the visibility timeout must be read once per message, got #{reads} GetQueueAttributes calls")
   assert(extensions['first'].any?, "'first' must be extended, got #{extensions}")
   assert(extensions['first'].all?(2), "'first' must be extended by the old 2s, got #{extensions}")
   assert(extensions['second'].any?, "'second' must be extended, got #{extensions}")
   assert(extensions['second'].all?(4), "'second' must be extended by the new 4s, got #{extensions}")
 
-  warnings = log.string.scan(/exceeded the queue visibility timeout by \d+(?:\.\d+)? ms/)
-  assert_equal(1, warnings.size, "only 'first' (2.5s on a 2s visibility timeout) must warn, got: #{log.string}")
+  warnings = log.string.scan(/exceeded the (?:queue )?visibility timeout by \d+(?:\.\d+)? ms/)
+  assert_equal(0, warnings.size, "auto_visibility_timeout jobs must not warn, got: #{log.string}")
 end

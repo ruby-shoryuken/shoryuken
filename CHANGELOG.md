@@ -11,6 +11,82 @@
     `Concurrent::RejectedExecutionError` still counts when concurrent-ruby is loaded
   - `shoryuken start` no longer sends concurrent-ruby's log (`Concurrent.global_logger`) to the Shoryuken logger
 
+- Breaking: `shoryuken check` and `shoryuken start` fail for a key of `Shoryuken.default_worker_options` that is not
+  a String
+  - Workers read these options with String keys, so `Shoryuken.default_worker_options = { auto_delete: true }` and
+    `Shoryuken.default_worker_options[:auto_delete] = true` were ignored without a warning
+  - `[FAIL] Shoryuken.default_worker_options takes String keys only: use 'auto_delete' instead of the Symbol key`
+    for a Symbol key
+  - Both commands now exit 1 for a configuration that passed `check` and booted before, and
+    `Shoryuken::EnvironmentLoader.load_for_rails_console` raises `Shoryuken::Errors::InvalidConfigurationError`
+  - `shoryuken start -d` exits 1 without `-r`; with `-r` the daemon logs the `[FAIL]` line to its logfile and
+    stops while the launching command exits 0, as for other errors in required files
+  - keys written after the CLI has booted, or in a process that runs neither `check` nor `start`, are not checked
+
+- Fix: `shoryuken check` rejects a `polling_strategy` that is not a polling strategy, including one inherited
+  by the `default` group
+  - A `polling_strategy` name or class that is not a strategy (a module, or a class that `new(queues, delay)`
+    cannot build or that does not answer `#next_queue` and `#messages_found`) now fails `check` and `start`
+    with the `polling_strategy` key-path `[FAIL]` and exit 1, instead of crashing when the launcher builds the
+    managers
+  - The `default` group added with `Shoryuken.add_group('default')` without its own `polling_strategy` uses the
+    global one; `check` and `start` now fail with the `polling_strategy` key-path `[FAIL]` and exit 1, the same
+    form as any other unknown strategy name
+
+- Docs: the wiki documents the `aws-sdk-core` retry mode change
+  - `aws-sdk-core` >= 3.267.0 defaults to `retry_mode: standard`; Shoryuken does not override it, so updating the
+    AWS gems changes how failed SQS calls are retried
+  - See [Retries of the AWS SDK](https://github.com/ruby-shoryuken/shoryuken/wiki/Configure-the-AWS-Client#retries-of-the-aws-sdk)
+    for what changes and how to set `retry_mode` or `max_attempts`
+
+- Fix: the `Timing` middleware warning `exceeded the visibility timeout by N ms` now compares the job time with the
+  visibility timeout that applies to the message: the `visibility_timeout` from `sqs_client_receive_message_opts`
+  when one is set for the queue or its group, else the queue's `VisibilityTimeout`
+  - A non-batch worker with `auto_visibility_timeout: true` no longer warns: `AutoExtendVisibility` keeps its message
+    hidden while the job runs, so the timeout is never exceeded. Such jobs also skip the `GetQueueAttributes` read
+  - The warning text dropped "queue": it used to read `exceeded the queue visibility timeout by N ms`
+
+- Fix: `queue_adapter = :shoryuken` works when `require 'shoryuken'` runs before `require 'active_job'`
+  - It raised `NameError: uninitialized constant ActiveJob::QueueAdapters::ShoryukenAdapter`: the Active Job
+    integration was registered only when Active Job was already loaded when Shoryuken loaded
+  - It works when ActiveSupport is loaded or Bundler has activated `activejob` when Shoryuken loads; a plain
+    Ruby process outside Bundler that loads neither still needs `require 'active_job'` first
+  - `ActiveJob::QueueAdapters::ShoryukenAdapter` and `ShoryukenConcurrentSendAdapter` also resolve in a Rails
+    `config/application.rb` class body when Shoryuken loads first, as under `shoryuken start -R`; setting
+    `config.active_job.queue_adapter` to one of them there raised `NameError`
+
+- Fix: `Shoryuken::Queue#send_messages` runs the client middleware for each message of the batch, so Active Job
+  `perform_all_later` runs it too
+  - Batch sends skipped the client middleware: a middleware that adds message attributes (such as a tracing context)
+    did not run for them
+  - The middleware gets the batch entry with `queue_url` and runs for each message on its own, before the batch
+    request. A message whose middleware does not yield is left out of the batch; when none yields, no request is sent
+    and the result is empty. Messages the middleware grows over the 1 MiB batch limit are sent in more requests; when
+    a later one of them raises, its messages are reported in `failed` and the sent ones are kept
+
+- Fix: `Shoryuken::ActiveJob::CurrentAttributes` applies only the declared attributes of a persisted class when a job
+  runs, and skips every other key of its message entry
+  - It used to call any public class-level writer the class responds to
+  - When resetting a class after a job raises (for example in a `before_reset` callback), its attributes are set to
+    their defaults, so the next job on the same thread does not run with the values of that job. The warning names
+    the class as before
+
+- Breaking: The `shoryuken` CLI is built on the stdlib `OptionParser`; the `thor` dependency is gone
+  - Commands and their prefixes, option names, short aliases and clusters, defaults, value parsing, error messages
+    (with `Did you mean?`) and exit statuses stay the same, except for these differences:
+  - Help (`help`, `-h`, `--help`) lists the options with `--[no-]flag` and without Thor's brackets
+  - `-h` and `--help` after a command print its help: `shoryuken start -h` was rejected as an unknown switch
+  - The `tree` command that Thor added is gone
+  - `-D N` as the first argument runs `start` with that delay; Thor took a leading `-D` for `help`
+  - An argument after `--` is never an option value: Thor gave it to an option left without one (`start -q a -- b`
+    processed the queues `a` and `b`, `start -L -- x` logged to `x`)
+
+- Enhancement: `Shoryuken.configure` yields the options in every process, `shoryuken start` included: the block form
+  next to `configure_server` and `configure_client` for settings that both the server and the processes that send
+  messages need, such as client middleware that runs when a job sends a message
+  - `configure_client` still does not run in `shoryuken start`: client middleware added only there skips the messages
+    that jobs send. Add it in `Shoryuken.configure` or with a top-level `Shoryuken.client_middleware` block
+
 - Fix: daemon mode checks the merged options (config file and CLI) and reports startup errors before it forks
   - `daemon: true` in the config file without a `logfile` makes `shoryuken check` fail and `shoryuken start` exit 1;
     `start` exited 0 and the daemon crashed with a `TypeError`
@@ -22,6 +98,34 @@
 
 - Fix: the process removes its pidfile (`-P`, `pidfile:`) when it exits, if the file still holds its pid; a stopped or
   failed process left a dead pid in it
+
+- Breaking: A message runs the worker class named in its `shoryuken_class` attribute only when that class is a
+  worker registered for a queue (by its own `shoryuken_options`, for its `queue` or `default`, or by
+  `Shoryuken.register_worker`), and `Shoryuken::ActiveJob::JobWrapper` only on a queue it is registered for or a queue
+  with no registered worker
+  - Otherwise the message runs the worker registered for its queue, and a warning names the class. A class that is
+    not a worker is never instantiated
+  - A worker that is not registered for any queue must be registered for one of them. This includes a subclass that
+    inherits its queue and does not call `shoryuken_options` itself
+  - `JobWrapper` is registered for `default` when it loads and for a job's queue when the process sends that job. A
+    process that runs jobs from another queue that also has a registered worker, without sending jobs to that queue,
+    passes the jobs' messages to that worker
+
+- Enhancement: `shoryuken start -R` and `shoryuken check -R` log a warning when the total concurrency of all
+  groups is larger than the ActiveRecord connection pool, naming both numbers and `max_connections` (`pool` before
+  Rails 8.1)
+
+- Fix: requiring `shoryuken` no longer loads `ActiveJob::Base`, so `config.active_job` settings made in
+  `config/initializers` (such as `queue_adapter` and `queue_name_prefix`) take effect, in the app and in
+  `shoryuken start -R`
+  - Before, Rails applied `config.active_job` while `Bundler.require` ran, before the initializers: the app kept the
+    adapter and prefix set in `config/application.rb` (or Rails' defaults), with no error
+  - The `ActiveJob::Base` extensions are added when Active Job loads it
+
+- Fix: an exception handler that raises no longer stops the others: Shoryuken logs its error, calls the next handlers
+  and re-raises the job error
+  - Before, the remaining handlers were skipped and the job error was replaced by the handler's error
+  - Only a `StandardError` from a handler is rescued; others (`Interrupt`, `SystemExit`) still propagate
 
 - Enhancement: `shoryuken start -R` logs a warning when the total concurrency of all groups is larger than the
   ActiveRecord connection pool, naming both numbers and `max_connections` (`pool` before Rails 8.1)
@@ -98,7 +202,7 @@
   - `Shoryuken::Errors::InvalidPollingStrategyError` is now a subclass of `Shoryuken::Errors::InvalidConfigurationError`
 
 - Change: `shoryuken start` prints an invalid option (`Shoryuken::Errors::InvalidConfigurationError` or a subclass) to
-  stderr as `[FAIL] <message> (<error class>)` and exits 1, without a backtrace
+  stderr as `[FAIL] <message> (<error class>)`, one line per invalid option, and exits 1, without a backtrace
 
 - Breaking: ActiveJob `set(wait:)` and `set(wait_until:)` round a delay up to whole seconds, as a raw worker
   `perform_in`/`perform_at` does, so a job never runs earlier than asked
@@ -230,9 +334,6 @@
   - When SQS still failed after the fetch retries, the process soft-shut down and exited with status 0, so a
     supervisor (systemd `Restart=on-failure`, Kubernetes, ...) took the crash for a clean stop and did not restart it
   - A USR1 sent by an operator and a TERM or INT shutdown still exit with status 0
-
-- Removed: `shoryuken` no longer requires `optparse`; nothing in Shoryuken used `OptionParser`
-  - Code loaded with `-r` that uses `OptionParser` must `require 'optparse'` itself
 
 - Breaking: An unsupported worker `body_parser` raises `Shoryuken::Errors::InvalidConfigurationError` when the worker
   class loads
@@ -526,15 +627,12 @@
     both middlewares via `NonRetryableException.non_retryable?`
 
 - Fix: `auto_visibility_timeout` no longer fails every message when the queue's visibility timeout is 5 seconds or less (mensfeld)
-  - The extension timer was scheduled 5 seconds before the visibility timeout expired. For such timeouts that
-    interval was not positive, so `TimerTask` raised `ArgumentError` before the worker ran
+  - An `ArgumentError` was raised before the worker ran
   - For such timeouts the visibility is now extended after half the timeout. With a timeout of 0 or less, a warning
     is logged and the visibility is not extended. The worker runs in both cases
 
 - Fix: `shoryuken sqs requeue` and `mv` no longer crash on a message attribute with no string or binary value (mensfeld)
-  - To keep each batch under the SQS batch size limit, the CLI adds up the size of every message attribute. Such an
-    attribute (e.g. a list-type attribute) raised a `TypeError` there and aborted the whole batch. Its value now adds
-    0 bytes to that size
+  - Such an attribute (e.g. a list-type attribute) raised a `TypeError` and aborted the whole batch
 
 - Fix: The visibility-extension timer of `auto_visibility_timeout` now runs at normal thread priority (mensfeld)
   - It inherited the worker thread's lowered priority (`Shoryuken.thread_priority`, default -1). Under CPU contention
@@ -548,9 +646,8 @@
 
 - Fix: A FIFO queue without a batch worker now receives one message at a time also when the `QueueConfiguration`
   options of a custom polling strategy set `max_number_of_messages` (mensfeld)
-  - That option replaced the one-message cap, so SQS could return several messages of one message group, and they
-    were processed in parallel, out of order
-  - The cap is now applied after these options. The built-in polling strategies are not affected
+  - Before, SQS could return several messages of one message group, and they were processed in parallel, out of order
+  - The built-in polling strategies are not affected
 
 - Enhancement: Use dynamic Ruby warning category opt-in in test helpers (mensfeld)
   - Test helpers enable all non-deprecated, non-experimental warning categories via `Warning.categories`

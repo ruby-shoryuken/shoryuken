@@ -16,6 +16,17 @@ module Shoryuken
           YAML.safe_load_file(ERRORS_PATH).fetch('en').fetch('validations').fetch(section)
         end
 
+        # Formats contract errors into one "<key path> <message>" line per error
+        #
+        # The contract result carries its errors as a Hash, whose Ruby `Hash#inspect` form differs between Ruby versions
+        # and prints every error on one line, so the raised message is built here instead of from the Hash.
+        #
+        # @param errors [Hash{Symbol => String}] error messages keyed by the dotted key path
+        # @return [String] the error lines, joined with a newline
+        def format_errors(errors)
+          errors.map { |path, message| "#{path} #{message}" }.join("\n")
+        end
+
         private
 
         # Checks for nil or a number >= 0, also given as a String. Values such as the delay and queue weights are
@@ -72,7 +83,11 @@ module Shoryuken
       # @return [Boolean] true
       # @raise [Errors::InvalidConfigurationError] when the data is invalid
       def validate!(data, scope: [])
-        super(data, Errors::InvalidConfigurationError, scope: scope)
+        result = call(data, scope: scope)
+
+        raise Errors::InvalidConfigurationError, self.class.format_errors(result.errors) unless result.success?
+
+        true
       end
     end
   end

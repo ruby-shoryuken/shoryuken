@@ -96,6 +96,21 @@ RSpec.describe Shoryuken::EnvironmentLoader do
           .to raise_error(Shoryuken::Errors::InvalidPollingStrategyError, /groups\.ruby_group\.polling_strategy/)
       end
     end
+
+    context 'when the default group added with add_group in a required file inherits an unknown global polling strategy' do
+      before do
+        Shoryuken.options[:polling_strategy] = 'NoSuchStrategy'
+        allow(subject).to receive(:require_workers) do
+          Shoryuken.add_group('default')
+          Shoryuken.add_queue('queue1', 1, 'default')
+        end
+      end
+
+      it 'raises with the global key path' do
+        expect { subject.load }
+          .to raise_error(Shoryuken::Errors::InvalidPollingStrategyError, /polling_strategy\W+needs to be/)
+      end
+    end
   end
 
   describe '#check' do
@@ -164,6 +179,35 @@ RSpec.describe Shoryuken::EnvironmentLoader do
         allow(subject).to receive(:require_workers) do
           Shoryuken.add_group('custom', 1, polling_strategy: 'Shoryuken::Polling::StrictPriority')
           Shoryuken.add_queue('queue1', 1, 'custom')
+        end
+      end
+
+      it 'returns no problems' do
+        expect(subject.check).to eq([])
+      end
+    end
+
+    context 'when the default group added with add_group in a required file inherits an unknown global polling strategy' do
+      before do
+        Shoryuken.options[:polling_strategy] = 'NoSuchStrategy'
+        allow(subject).to receive(:require_workers) do
+          Shoryuken.add_group('default')
+          Shoryuken.add_queue('queue1', 1, 'default')
+        end
+      end
+
+      it 'raises with the global key path' do
+        expect { subject.check }
+          .to raise_error(Shoryuken::Errors::InvalidPollingStrategyError, /polling_strategy\W+needs to be/)
+      end
+    end
+
+    context 'when the default group added with add_group has its own strategy and the global one is unknown' do
+      before do
+        Shoryuken.options[:polling_strategy] = 'NoSuchStrategy'
+        allow(subject).to receive(:require_workers) do
+          Shoryuken.add_group('default', 1, polling_strategy: 'Shoryuken::Polling::StrictPriority')
+          Shoryuken.add_queue('queue1', 1, 'default')
         end
       end
 
@@ -721,6 +765,99 @@ RSpec.describe Shoryuken::EnvironmentLoader do
     end
   end
 
+  describe 'default worker option key checks' do
+    let(:contract) { instance_double(Shoryuken::Contracts::Options, validate!: nil) }
+    let(:worker_class) do
+      Class.new do
+        include Shoryuken::Worker
+
+        def perform(_sqs_msg, _body); end
+      end
+    end
+
+    before do
+      Shoryuken.groups.clear
+      Shoryuken.options[:groups] = nil
+      Shoryuken.options[:queues] = %w[queue1]
+      allow(Shoryuken::Contracts::Options).to receive(:new).and_return(contract)
+      allow(subject).to receive(:prefix_active_job_queue_names)
+      allow(subject).to receive(:require_workers)
+      allow(subject).to receive(:validate_queues)
+      allow(Shoryuken).to receive(:active_job?).and_return(false)
+      allow(Shoryuken.worker_registry).to receive(:queues).and_return(%w[queue1])
+      allow(Shoryuken.worker_registry).to receive(:workers).with('queue1').and_return([worker_class])
+    end
+
+    context 'when a Symbol key is set with default_worker_options=' do
+      before { Shoryuken.default_worker_options = { 'queue' => 'default', auto_delete: true } }
+
+      it 'fails check naming the key' do
+        expect { subject.check }.to raise_error(
+          Shoryuken::Errors::InvalidConfigurationError,
+          "Shoryuken.default_worker_options takes String keys only: use 'auto_delete' instead of the Symbol key"
+        )
+      end
+    end
+
+    context 'when a Symbol key is written into the defaults' do
+      before { Shoryuken.default_worker_options[:auto_delete] = true }
+
+      it 'fails check naming the key' do
+        expect { subject.check }.to raise_error(
+          Shoryuken::Errors::InvalidConfigurationError,
+          "Shoryuken.default_worker_options takes String keys only: use 'auto_delete' instead of the Symbol key"
+        )
+      end
+    end
+
+    context 'when the defaults hold two non-String keys' do
+      before { Shoryuken.default_worker_options = { auto_delete: true, 1 => 'x' } }
+
+      it 'fails check with one line per key, naming its class' do
+        expect { subject.check }.to raise_error(
+          Shoryuken::Errors::InvalidConfigurationError,
+          "Shoryuken.default_worker_options takes String keys only: use 'auto_delete' instead of the Symbol key\n" \
+          "Shoryuken.default_worker_options takes String keys only: use '1' instead of the Integer key"
+        )
+      end
+    end
+
+    context 'when the defaults hold only String keys' do
+      before { Shoryuken.default_worker_options = { 'queue' => 'default', 'auto_delete' => true } }
+
+      it 'passes check' do
+        expect(subject.check).to eq([])
+      end
+    end
+
+    context 'when the defaults are the shipped ones' do
+      it 'passes check' do
+        expect(subject.check).to eq([])
+      end
+    end
+
+    context 'when a Symbol key is set and the environment loads' do
+      before { Shoryuken.default_worker_options[:auto_delete] = true }
+
+      it 'fails the load naming the key and logs no warning' do
+        expect(Shoryuken.logger).not_to receive(:warn)
+
+        expect { subject.load }.to raise_error(
+          Shoryuken::Errors::InvalidConfigurationError,
+          "Shoryuken.default_worker_options takes String keys only: use 'auto_delete' instead of the Symbol key"
+        )
+      end
+    end
+
+    context 'when the environment loads with String keys' do
+      before { Shoryuken.default_worker_options = { 'queue' => 'default', 'auto_delete' => true } }
+
+      it 'does not raise' do
+        expect { subject.load }.not_to raise_error
+      end
+    end
+  end
+
   describe 'database pool check' do
     subject { described_class.new(rails: true) }
 
@@ -751,6 +888,18 @@ RSpec.describe Shoryuken::EnvironmentLoader do
       )
     end
 
+    it 'logs the same warning from check without returning it as a problem' do
+      allow(Shoryuken.worker_registry).to receive(:queues).and_return(%w[queue1 queue2])
+
+      expect(subject.check).to eq([])
+
+      expect(warnings).to include(
+        'Total concurrency 7 is larger than the ActiveRecord connection pool size 5, so jobs that use the ' \
+          'database can fail with ActiveRecord::ConnectionTimeoutError. Set max_connections (pool before Rails 8.1) ' \
+          'in config/database.yml to at least 7, for example through RAILS_MAX_THREADS, or lower the concurrency'
+      )
+    end
+
     context 'when the pool is as large as the total concurrency' do
       let(:connection_pool) { instance_double('ActiveRecord::ConnectionAdapters::ConnectionPool', size: 7) }
 
@@ -768,6 +917,12 @@ RSpec.describe Shoryuken::EnvironmentLoader do
         expect(ActiveRecord::Base).not_to receive(:connection_pool)
 
         subject.load
+      end
+
+      it 'does not check the pool from check' do
+        expect(ActiveRecord::Base).not_to receive(:connection_pool)
+
+        subject.check
       end
     end
 

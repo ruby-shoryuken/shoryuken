@@ -39,10 +39,66 @@ RSpec.describe Shoryuken::Middleware::Server::Timing do
         expect(block.call).to match(/completed in/)
       end
       expect(Shoryuken.logger).to receive(:warn) do |&block|
-        expect(block.call).to match('exceeded the queue visibility timeout by 60000 ms')
+        expect(block.call).to match('exceeded the visibility timeout by 60000 ms')
       end
 
       subject.call(TestWorker.new, queue, sqs_msg, sqs_msg.body) {}
+    end
+  end
+
+  context 'with a receive-time visibility_timeout shorter than the queue attribute' do
+    it 'warns against the receive-time visibility_timeout' do
+      Shoryuken.sqs_client_receive_message_opts[queue] = { visibility_timeout: 4 }
+      allow(subject).to receive(:elapsed).and_return(12_000)
+
+      expect(Shoryuken.logger).to receive(:warn) do |&block|
+        expect(block.call).to match('exceeded the visibility timeout by 8000 ms')
+      end
+
+      subject.call(TestWorker.new, queue, sqs_msg, sqs_msg.body) {}
+    end
+  end
+
+  context 'when the worker has auto_visibility_timeout' do
+    let(:auto_extend_worker_class) do
+      Class.new do
+        include Shoryuken::Worker
+
+        shoryuken_options auto_visibility_timeout: true
+
+        def perform(_sqs_msg, _body); end
+      end
+    end
+
+    it 'does not warn and does not read the queue visibility timeout' do
+      allow(subject).to receive(:elapsed).and_return(120_000)
+
+      expect(Shoryuken::Client).not_to receive(:queues)
+      expect(Shoryuken.logger).not_to receive(:warn)
+
+      subject.call(auto_extend_worker_class.new, queue, sqs_msg, sqs_msg.body) {}
+    end
+  end
+
+  context 'when a batch worker has auto_visibility_timeout' do
+    let(:batch_worker_class) do
+      Class.new do
+        include Shoryuken::Worker
+
+        shoryuken_options queue: 'batch', batch: true, auto_visibility_timeout: true
+
+        def perform(_sqs_msgs, _bodies); end
+      end
+    end
+
+    it 'warns, because batches are not auto extended' do
+      allow(subject).to receive(:elapsed).and_return(120_000)
+
+      expect(Shoryuken.logger).to receive(:warn) do |&block|
+        expect(block.call).to match('exceeded the visibility timeout by 60000 ms')
+      end
+
+      subject.call(batch_worker_class.new, queue, [sqs_msg], nil) {}
     end
   end
 

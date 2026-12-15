@@ -78,12 +78,14 @@ module Shoryuken
     # Loads the environment including queues and workers
     #
     # @return [void]
-    # @raise [Errors::InvalidConfigurationError] if an option has an invalid value
+    # @raise [Errors::InvalidConfigurationError] if an option has an invalid value or a default worker option key
+    #   is not a String
     # @raise [Errors::InvalidPollingStrategyError] if a polling strategy name does not resolve
     def load
       validate_options
       load_queues_and_workers
       validate_polling_strategies
+      validate_default_worker_options
       validate_queues
       validate_workers
       validate_database_pool if load_rails?
@@ -91,20 +93,24 @@ module Shoryuken
 
     # Loads and validates the environment like {#load}, without starting to process, and returns as problems what
     # {#load} only logs as warnings: no queues at all, queues without a worker and workers whose perform cannot take
-    # the message and its body
+    # the message and its body. The ActiveRecord connection pool warning of {#load} is logged here too, not returned
+    # as a problem, so it does not change the exit status
     #
     # @return [Array<String>] the problems found, empty when the configuration is valid
-    # @raise [Shoryuken::Errors::BaseError] when an option has an invalid value, a daemon has no logfile or a queue does
-    #   not exist
+    # @raise [Shoryuken::Errors::BaseError] when an option has an invalid value, a default worker option key is not
+    #   a String, a daemon has no logfile or a queue does not exist
     def check
       validate_options
       validate_logfile
       load_queues_and_workers
       validate_polling_strategies
+      validate_default_worker_options
 
       return ['No queues supplied'] if Shoryuken.ungrouped_queues.empty?
 
       validate_queues
+      validate_database_pool if load_rails?
+
       queues_without_workers.map { |queue| "No worker supplied for #{queue}" } + worker_perform_problems
     end
 
@@ -150,8 +156,8 @@ module Shoryuken
       require_workers
     end
 
-    # Checks that each polling strategy name resolves, from the options and from the groups added with
-    # {Options#add_group} in Ruby
+    # Checks that each polling strategy name resolves, from the options and from the groups added with {Options#add_group}
+    # in Ruby, the global one included when the default group exists without a strategy of its own
     #
     # @return [void]
     # @raise [Errors::InvalidPollingStrategyError] if a polling strategy name does not resolve
@@ -379,6 +385,29 @@ module Shoryuken
                .flat_map { |queue| checked_workers(Shoryuken.worker_registry.workers(queue)) }
                .uniq
                .filter_map { |worker_class| worker_perform_problem(worker_class) }
+    end
+
+    # Validates that the keys of the global default worker options are Strings
+    #
+    # @return [void]
+    # @raise [Errors::InvalidConfigurationError] if a key of the default worker options is not a String
+    def validate_default_worker_options
+      problems = default_worker_options_problems
+      return if problems.empty?
+
+      raise Errors::InvalidConfigurationError, problems.join("\n")
+    end
+
+    # Returns a problem for each key of the global default worker options that is not a String: workers read these
+    # options with String keys, so any other key is ignored
+    #
+    # @return [Array<String>] one message per non-String key
+    def default_worker_options_problems
+      Shoryuken.default_worker_options.filter_map do |key, _|
+        next if key.is_a?(String)
+
+        "Shoryuken.default_worker_options takes String keys only: use '#{key}' instead of the #{key.class.name} key"
+      end
     end
 
     # Drops the abstract base workers of a queue: a class without public perform that has a subclass, unless it is the

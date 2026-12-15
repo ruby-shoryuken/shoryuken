@@ -103,6 +103,8 @@ module Shoryuken
       concurrency ||= options[:concurrency]
       delay ||= options[:delay]
 
+      # the ||= must stay the last expression: it is add_group's return value
+      @queue_group_index = nil
       groups[group] ||= {
         concurrency: concurrency,
         delay: delay,
@@ -121,6 +123,7 @@ module Shoryuken
       weight.times do
         groups[group][:queues] << queue
       end
+      @queue_group_index = nil
     end
 
     # Returns all queues from all groups
@@ -145,7 +148,8 @@ module Shoryuken
     #
     # @param strategy [Class, String, nil] a strategy class, a built-in or constant name, or nil for the default
     # @return [Class] the polling strategy class
-    # @raise [Errors::InvalidPollingStrategyError] if a String names no constant
+    # @raise [Errors::InvalidPollingStrategyError] if a String names no constant, or the value or the named
+    #   constant is not a polling strategy
     def resolve_polling_strategy(strategy)
       case strategy
       when 'WeightedRoundRobin', nil # Default case
@@ -154,12 +158,14 @@ module Shoryuken
         Polling::StrictPriority
       when String
         begin
-          Object.const_get(strategy)
+          const = Object.const_get(strategy)
         rescue NameError
           raise Errors::InvalidPollingStrategyError, "#{strategy} is not a valid polling_strategy"
         end
-      when Class
-        strategy
+
+        polling_strategy!(const)
+      else
+        polling_strategy!(strategy)
       end
     end
 
@@ -214,10 +220,34 @@ module Shoryuken
     # @param group [String, nil] the group the queue is fetched by
     # @return [Hash] a copy of the options, empty when none are set
     def receive_message_opts_for(queue, group)
-      options = sqs_client_receive_message_opts[queue]
-      options ||= sqs_client_receive_message_opts[group]
+      receive_message_opts_raw(queue, group).to_h.dup
+    end
 
-      options.to_h.dup
+    # Returns the receive message options that apply to a queue: its own options, else the options of the
+    # given group. Does not copy the result.
+    #
+    # @api private
+    # @param queue [String] the queue name
+    # @param group [String, nil] the group whose options apply when the queue has none
+    # @return [Hash, nil] the options, nil when neither the queue nor the group has any
+    def receive_message_opts_raw(queue, group)
+      opts = sqs_client_receive_message_opts
+      opts[queue] || opts[group]
+    end
+
+    # Returns the name of the group a queue belongs to. The queue to group index is built once and reused:
+    # this runs once per message and groups are fixed after boot.
+    #
+    # @api private
+    # @param queue [String] the queue name
+    # @return [String, nil] the name of the group the queue belongs to
+    def queue_group(queue)
+      index = @queue_group_index ||= build_queue_group_index
+      name = index[queue]
+      return name if name.nil? || groups.key?(name)
+
+      @queue_group_index = build_queue_group_index
+      @queue_group_index[queue]
     end
 
     # Returns the global options hash
@@ -256,6 +286,21 @@ module Shoryuken
       worker_registry.register_worker(*args)
     end
 
+    # Yields self in every process, the Shoryuken server included, for configuration that both the server and the
+    # processes that only send messages need, such as client middleware for jobs that send messages
+    #
+    # @yield [Shoryuken::Options] the options instance
+    # @return [void]
+    # @example
+    #   Shoryuken.configure do |config|
+    #     config.client_middleware do |chain|
+    #       chain.add MyClientMiddleware
+    #     end
+    #   end
+    def configure
+      yield self
+    end
+
     # Yields self if running as a server for server-specific configuration
     #
     # @yield [Shoryuken::Options] the options instance
@@ -274,7 +319,9 @@ module Shoryuken
       @_server_chain
     end
 
-    # Yields self unless running as a server for client-specific configuration
+    # Yields self unless running as a server for client-specific configuration. Client middleware added here does not
+    # run when a job sends a message from the server: add it in {#configure} or with a top-level {#client_middleware}
+    # block for every process
     #
     # @yield [Shoryuken::Options] the options instance
     # @return [void]
@@ -292,7 +339,8 @@ module Shoryuken
       @_client_chain
     end
 
-    # Returns the default worker options hash
+    # Returns the default worker options hash. Workers read them with String keys, so `shoryuken check` and
+    # `shoryuken start` fail on any other key
     #
     # @return [Hash{String => Object}] the default worker options
     def default_worker_options
@@ -391,6 +439,69 @@ module Shoryuken
     end
 
     private
+
+    # Returns the value when it can run as a polling strategy, raising when it cannot
+    #
+    # @param value [Object] a strategy class or any other value
+    # @return [Class] the strategy class
+    # @raise [Errors::InvalidPollingStrategyError] unless the value is a polling strategy class
+    def polling_strategy!(value)
+      return value if polling_strategy_class?(value)
+
+      raise Errors::InvalidPollingStrategyError, "#{value} is not a valid polling_strategy"
+    end
+
+    # Checks whether a value is a class Shoryuken can run as a polling strategy: the launcher builds it with
+    # new(queues, delay) and the manager calls #next_queue and #messages_found on it. #active_queues is not
+    # required: only debug logging reads it, so requiring it would reject strategies that run today. A class
+    # that forwards unknown methods (method_missing) or builds itself with its own new answers or builds what
+    # Shoryuken cannot inspect statically, and runs on main, so it stays valid.
+    #
+    # @param value [Object] the value to check
+    # @return [Boolean] true when the value is a polling strategy class
+    def polling_strategy_class?(value)
+      return false unless value.is_a?(Class)
+      return false unless strategy_methods?(value)
+
+      strategy_buildable?(value)
+    end
+
+    # Checks whether the class answers the two manager methods itself or through method_missing
+    #
+    # @param value [Class] the class to check
+    # @return [Boolean] true when both methods are defined or unknown methods are forwarded
+    def strategy_methods?(value)
+      return true if value.instance_method(:method_missing).owner != BasicObject
+
+      value.method_defined?(:next_queue) && value.method_defined?(:messages_found)
+    end
+
+    # Checks whether new(queues, delay) can build the class: a class with its own new decides; else initialize
+    # must take the two positional arguments the launcher passes and no required keyword
+    #
+    # @param value [Class] the class to check
+    # @return [Boolean] true when two positional arguments build the class
+    def strategy_buildable?(value)
+      return true if value.method(:new).owner != Class
+
+      params = value.instance_method(:initialize).parameters
+      return false if params.any? { |kind, _name| kind == :keyreq }
+
+      required = params.count { |kind, _name| kind == :req }
+      return false if required > 2
+      return true if params.any? { |kind, _name| kind == :rest }
+
+      required + params.count { |kind, _name| kind == :opt } >= 2
+    end
+
+    # Builds the queue to group index from the current groups
+    #
+    # @return [Hash{String => String}] the group name of each queued queue
+    def build_queue_group_index
+      groups.each_with_object({}) do |(group, options), index|
+        options[:queues].each { |queue| index[queue] ||= group }
+      end
+    end
 
     # Returns the path of config/shoryuken.yml under the Rails root when Rails is loaded, else under the current
     # directory

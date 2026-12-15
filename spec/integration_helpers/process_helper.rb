@@ -3,6 +3,7 @@
 # Helpers for specs that run bin/shoryuken in a child process
 module ProcessHelper
   SHORYUKEN_BIN = File.expand_path('../../bin/shoryuken', __dir__)
+  SHORYUKEN_LIB = File.expand_path('../../lib', __dir__)
 
   SHORYUKEN_ENV = {
     'AWS_ENDPOINT_URL_SQS' => 'http://localhost:9324',
