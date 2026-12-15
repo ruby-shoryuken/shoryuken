@@ -108,8 +108,10 @@ RSpec.describe Shoryuken::Contracts::Options do
     it 'raises InvalidConfigurationError with the key path and the error message' do
       expect { validate(options.merge(concurrency: 0, groups: { custom: { queues: 'q1' } })) }
         .to raise_error(Shoryuken::Errors::InvalidConfigurationError) do |error|
-          expect(error.message).to include('concurrency', 'needs to be an Integer greater than 0')
-          expect(error.message).to include('groups.custom.queues', 'needs to be nil or an Array of queue names')
+          expect(error.message).to eq(
+            "concurrency needs to be an Integer greater than 0\n" \
+            'groups.custom.queues needs to be nil or an Array of queue names or [name, weight] pairs'
+          )
         end
     end
 

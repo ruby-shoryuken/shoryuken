@@ -2,7 +2,6 @@
 
 require 'rubygems'
 
-require 'thor'
 require 'aws-sdk-core'
 require_relative 'cli/base'
 require_relative 'cli/sqs'
@@ -10,27 +9,82 @@ require_relative '../lib/shoryuken/runner'
 module Shoryuken
   module CLI
     class Runner < Base
-      default_task :start
+      subcommand('sqs', Shoryuken::CLI::SQS, 'sqs COMMAND', 'SQS commands')
 
-      register(Shoryuken::CLI::SQS, 'sqs', 'sqs COMMAND', 'SQS commands')
+      class << self
+        protected
+
+        # Runs `start` when no command is given
+        def dispatch(argv)
+          # Thor printed the command list for a leading `-?`
+          argv[0] = '-h' if argv.first == '-?'
+
+          return super unless argv.empty? || (argv.first.start_with?('-') && !help_switch?(argv.first))
+
+          run_command(commands['start'], argv)
+        end
+      end
+
+      # Options shared by the commands that load the Shoryuken environment
+      def self.environment_options
+        method_option :concurrency, aliases: '-c', type: :numeric, desc: 'Processor threads to use'
+        method_option :queues,      aliases: '-q', type: :array,   desc: 'Queues to process with optional weights'
+        method_option :require,     aliases: '-r', type: :string,  desc: 'Dir or path of the workers'
+        method_option :timeout,     aliases: '-t', type: :numeric, desc: 'Hard shutdown timeout'
+        method_option :config,      aliases: '-C', type: :string,  desc: 'Path to config file'
+        method_option :config_file,                type: :string,  desc: 'Path to config file (backwards compatibility)'
+        method_option :rails,       aliases: '-R', type: :boolean, desc: 'Load Rails'
+        method_option :logfile,     aliases: '-L', type: :string,  desc: 'Path to logfile'
+        method_option :verbose,     aliases: '-v', type: :boolean, desc: 'Print more verbose output'
+        method_option :daemon,      aliases: '-d', type: :boolean, desc: 'Daemonize process'
+        method_option :pidfile,     aliases: '-P', type: :string,  desc: 'Path to pidfile'
+        method_option(
+          :delay, aliases: '-D', type: :numeric,
+          desc: 'Number of seconds to pause fetching from an empty queue'
+        )
+      end
 
       desc 'start', 'Starts shoryuken'
-      method_option :concurrency, aliases: '-c', type: :numeric, desc: 'Processor threads to use'
-      method_option :daemon,      aliases: '-d', type: :boolean, desc: 'Daemonize process'
-      method_option :queues,      aliases: '-q', type: :array,   desc: 'Queues to process with optional weights'
-      method_option :require,     aliases: '-r', type: :string,  desc: 'Dir or path of the workers'
-      method_option :timeout,     aliases: '-t', type: :numeric, desc: 'Hard shutdown timeout'
-      method_option :config,      aliases: '-C', type: :string,  desc: 'Path to config file'
-      method_option :config_file,                type: :string,  desc: 'Path to config file (backwards compatibility)'
-      method_option :rails,       aliases: '-R', type: :boolean, desc: 'Load Rails'
-      method_option :logfile,     aliases: '-L', type: :string,  desc: 'Path to logfile'
-      method_option :pidfile,     aliases: '-P', type: :string,  desc: 'Path to pidfile'
-      method_option :verbose,     aliases: '-v', type: :boolean, desc: 'Print more verbose output'
-      method_option(
-        :delay, aliases: '-D', type: :numeric,
-        desc: 'Number of seconds to pause fetching from an empty queue'
-      )
+      environment_options
       def start
+        launching_pid = Process.pid
+
+        Shoryuken::Runner.instance.run(normalized_options.freeze)
+      rescue Shoryuken::Errors::BaseError => e
+        # The forked daemon also reaches this rescue: its logfile needs the backtrace of errors other than invalid options
+        raise unless e.is_a?(Shoryuken::Errors::InvalidConfigurationError) ||
+                     (Shoryuken.options[:daemon] && Process.pid == launching_pid)
+
+        e.message.each_line { |line| say_failure "[FAIL] #{line.chomp} (#{e.class})" }
+        exit 1
+      end
+
+      desc 'check', 'Validates the configuration, queues and workers without starting to process'
+      environment_options
+      def check
+        problems = Shoryuken::EnvironmentLoader.setup_options(normalized_options.freeze).check
+
+        fail_task problems.join("\n") if problems.any?
+
+        say 'Configuration OK', :green
+      rescue Shoryuken::Errors::BaseError,
+             Aws::Errors::MissingCredentialsError,
+             Aws::Errors::MissingRegionError,
+             Aws::Sigv4::Errors::MissingCredentialsError,
+             Aws::Errors::ServiceError,
+             Seahorse::Client::NetworkingError,
+             Psych::Exception,
+             LoadError => e
+        fail_task e.message
+      end
+
+      desc 'version', 'Prints version'
+      def version
+        say "Shoryuken #{Shoryuken::VERSION}"
+      end
+
+      # Normalizes the command line options for {Shoryuken::EnvironmentLoader}
+      def normalized_options
         opts = options.to_h.transform_keys(&:to_sym)
 
         say '[DEPRECATED] Please use --config instead of --config-file', :yellow if opts[:config_file]
@@ -40,14 +94,7 @@ module Shoryuken
         # Keep compatibility with old CLI queue format
         opts[:queues] = opts[:queues].reject(&:empty?).map { |q| q.split(',') } if opts[:queues]
 
-        fail_task "You should set a logfile if you're going to daemonize" if opts[:daemon] && opts[:logfile].nil?
-
-        Shoryuken::Runner.instance.run(opts.freeze)
-      end
-
-      desc 'version', 'Prints version'
-      def version
-        say "Shoryuken #{Shoryuken::VERSION}"
+        opts
       end
     end
   end

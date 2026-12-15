@@ -21,6 +21,30 @@ RSpec.describe Shoryuken::Options do
     end
   end
 
+  describe '.configure' do
+    let(:middleware) { Class.new }
+
+    after do
+      Shoryuken.configure { |config| config.client_middleware { |chain| chain.remove(middleware) } }
+    end
+
+    [true, false].each do |server|
+      context "when server? is #{server}" do
+        before { allow(Shoryuken.shoryuken_options).to receive(:server?).and_return(server) }
+
+        it 'yields the options, so client middleware added in the block is in the chain' do
+          Shoryuken.configure do |config|
+            expect(config).to eq(Shoryuken.shoryuken_options)
+
+            config.client_middleware { |chain| chain.add(middleware) }
+          end
+
+          expect(Shoryuken.client_middleware.exists?(middleware)).to be(true)
+        end
+      end
+    end
+  end
+
   describe '#on' do
     let(:options) { described_class.new }
 
@@ -51,6 +75,51 @@ RSpec.describe Shoryuken::Options do
       expect(subject.groups['group2'][:queues]).to eq(%w[queue2 queue2])
       expect(subject.groups['group3'][:queues]).to eq(%w[queue3])
       expect(subject.groups['group3'][:delay]).to eq(5)
+    end
+
+    it 'returns the group configuration' do
+      expect(subject.add_group('group4', 5, delay: 7)).to eq(
+        concurrency: 5, delay: 7, polling_strategy: nil, queues: []
+      )
+      expect(subject.add_group('group4', 9)).to be(subject.groups['group4'])
+    end
+  end
+
+  describe '#queue_group' do
+    before do
+      subject.add_group('group1', 5)
+      subject.add_group('group2', 5)
+    end
+
+    it 'returns the group of a queue and nil for a queue in no group' do
+      subject.add_queue('queue1', 1, 'group1')
+
+      expect(subject.queue_group('queue1')).to eq('group1')
+      expect(subject.queue_group('other')).to be_nil
+    end
+
+    it 'rebuilds the index when a queue joins a group after it was built' do
+      expect(subject.queue_group('queue1')).to be_nil
+
+      subject.add_queue('queue1', 1, 'group1')
+
+      expect(subject.queue_group('queue1')).to eq('group1')
+    end
+
+    it 'returns nil after the groups were cleared' do
+      subject.add_queue('queue1', 1, 'group1')
+      expect(subject.queue_group('queue1')).to eq('group1')
+
+      Shoryuken.groups.clear
+
+      expect(subject.queue_group('queue1')).to be_nil
+    end
+
+    it 'returns the first group holding the queue' do
+      subject.add_queue('queue1', 1, 'group2')
+      subject.add_queue('queue1', 1, 'group1')
+
+      expect(subject.queue_group('queue1')).to eq('group1')
     end
   end
 
@@ -84,6 +153,186 @@ RSpec.describe Shoryuken::Options do
     end
   end
 
+  describe '.resolve_polling_strategy' do
+    it 'resolves nil, the built-in names, a constant name and a Class' do
+      expect(Shoryuken.resolve_polling_strategy(nil)).to eq(Shoryuken::Polling::WeightedRoundRobin)
+      expect(Shoryuken.resolve_polling_strategy('StrictPriority')).to eq(Shoryuken::Polling::StrictPriority)
+      expect(Shoryuken.resolve_polling_strategy('Shoryuken::Polling::StrictPriority'))
+        .to eq(Shoryuken::Polling::StrictPriority)
+      expect(Shoryuken.resolve_polling_strategy(Shoryuken::Polling::StrictPriority))
+        .to eq(Shoryuken::Polling::StrictPriority)
+    end
+
+    it 'raises InvalidPollingStrategyError for a name that resolves to no constant' do
+      expect { Shoryuken.resolve_polling_strategy('NoSuchStrategy') }
+        .to raise_error(Shoryuken::Errors::InvalidPollingStrategyError, /NoSuchStrategy/)
+    end
+
+    it 'raises InvalidPollingStrategyError for a name or class that is not a polling strategy' do
+      expect { Shoryuken.resolve_polling_strategy('Kernel') }
+        .to raise_error(Shoryuken::Errors::InvalidPollingStrategyError, /Kernel is not a valid polling_strategy/)
+      expect { Shoryuken.resolve_polling_strategy(Kernel) }
+        .to raise_error(Shoryuken::Errors::InvalidPollingStrategyError, /Kernel is not a valid polling_strategy/)
+      expect { Shoryuken.resolve_polling_strategy(String) }
+        .to raise_error(Shoryuken::Errors::InvalidPollingStrategyError, /String is not a valid polling_strategy/)
+      expect { Shoryuken.resolve_polling_strategy(Shoryuken::Polling::BaseStrategy) }
+        .to raise_error(Shoryuken::Errors::InvalidPollingStrategyError, /BaseStrategy/)
+
+      strategy_module = Module.new do
+        def next_queue; end
+        def messages_found(_queue, _messages_found); end
+      end
+      expect { Shoryuken.resolve_polling_strategy(strategy_module) }
+        .to raise_error(Shoryuken::Errors::InvalidPollingStrategyError)
+    end
+
+    it 'raises InvalidPollingStrategyError for a class missing one of the interface methods' do
+      no_next_queue = Class.new do
+        def initialize(*); end
+
+        def messages_found(_queue, _messages_found); end
+      end
+      no_messages_found = Class.new do
+        def initialize(*); end
+
+        def next_queue; end
+      end
+
+      expect { Shoryuken.resolve_polling_strategy(no_next_queue) }
+        .to raise_error(Shoryuken::Errors::InvalidPollingStrategyError)
+      expect { Shoryuken.resolve_polling_strategy(no_messages_found) }
+        .to raise_error(Shoryuken::Errors::InvalidPollingStrategyError)
+    end
+
+    it 'accepts a class that implements the strategy interface without inheriting BaseStrategy' do
+      duck_strategy = Class.new do
+        def initialize(_queues, _delay = nil); end
+
+        def next_queue; end
+
+        def messages_found(_queue, _messages_found); end
+      end
+      stub_const('DuckPollingStrategy', duck_strategy)
+
+      expect(Shoryuken.resolve_polling_strategy(duck_strategy)).to eq(duck_strategy)
+      expect(Shoryuken.resolve_polling_strategy('DuckPollingStrategy')).to eq(duck_strategy)
+    end
+
+    it 'accepts a class only when the launcher can build it with new(queues, delay)' do
+      two_args = Class.new do
+        def initialize(_queues, _delay); end
+        def next_queue; end
+        def messages_found(_queue, _messages_found); end
+      end
+      splat_after_two = Class.new do
+        def initialize(_queues, _delay, *rest); end
+        def next_queue; end
+        def messages_found(_queue, _messages_found); end
+      end
+
+      expect(Shoryuken.resolve_polling_strategy(two_args)).to eq(two_args)
+      expect(Shoryuken.resolve_polling_strategy(splat_after_two)).to eq(splat_after_two)
+    end
+
+    it 'rejects a class the launcher cannot build with new(queues, delay)' do
+      one_arg = Class.new do
+        def initialize(_queues); end
+        def next_queue; end
+        def messages_found(_queue, _messages_found); end
+      end
+      one_optional = Class.new do
+        def initialize(_queues = nil); end
+        def next_queue; end
+        def messages_found(_queue, _messages_found); end
+      end
+      three_args = Class.new do
+        def initialize(_queues, _delay, _extra); end
+        def next_queue; end
+        def messages_found(_queue, _messages_found); end
+      end
+      splat_after_three = Class.new do
+        def initialize(_queues, _delay, _extra, *rest); end
+        def next_queue; end
+        def messages_found(_queue, _messages_found); end
+      end
+
+      [one_arg, one_optional, three_args, splat_after_three].each do |klass|
+        expect { Shoryuken.resolve_polling_strategy(klass) }
+          .to raise_error(Shoryuken::Errors::InvalidPollingStrategyError)
+      end
+    end
+
+    it 'rejects a class whose initialize keywords the launcher cannot pass' do
+      keyword_default = Class.new do
+        def initialize(_queues, _opts: {}); end
+        def next_queue; end
+        def messages_found(_queue, _messages_found); end
+      end
+      keyword_rest = Class.new do
+        def initialize(_queues, **_kwargs); end
+        def next_queue; end
+        def messages_found(_queue, _messages_found); end
+      end
+      keywords_only = Class.new do
+        def initialize(_queues: nil, _delay: nil); end
+        def next_queue; end
+        def messages_found(_queue, _messages_found); end
+      end
+      keyword_required = Class.new do
+        def initialize(_queues, _delay, _mode:); end
+        def next_queue; end
+        def messages_found(_queue, _messages_found); end
+      end
+
+      [keyword_default, keyword_rest, keywords_only, keyword_required].each do |klass|
+        expect { Shoryuken.resolve_polling_strategy(klass) }
+          .to raise_error(Shoryuken::Errors::InvalidPollingStrategyError)
+      end
+    end
+
+    it 'accepts a class that forwards unknown methods to a strategy' do
+      delegator = Class.new(SimpleDelegator) do
+        def initialize(queues, delay)
+          super(Shoryuken::Polling::WeightedRoundRobin.new(queues, delay))
+        end
+      end
+      proxy = Class.new do
+        def initialize(queues, _delay)
+          @inner = Shoryuken::Polling::StrictPriority.new(queues)
+        end
+
+        def method_missing(name, *args, &block)
+          @inner.public_send(name, *args, &block)
+        end
+
+        def respond_to_missing?(name, include_private = false)
+          @inner.respond_to?(name, include_private) || super
+        end
+      end
+
+      expect(Shoryuken.resolve_polling_strategy(delegator)).to eq(delegator)
+      expect(Shoryuken.resolve_polling_strategy(proxy)).to eq(proxy)
+      expect(delegator.new(['q'], 1.0).next_queue.name).to eq('q')
+    end
+
+    it 'accepts a class that builds its instances with its own new' do
+      factory = Class.new do
+        class << self
+          def new(queues, delay)
+            Shoryuken::Polling::WeightedRoundRobin.new(queues, delay)
+          end
+        end
+
+        def next_queue; end
+
+        def messages_found(_queue, _messages_found); end
+      end
+
+      expect(Shoryuken.resolve_polling_strategy(factory)).to eq(factory)
+      expect(factory.new(['q'], 1.0).next_queue.name).to eq('q')
+    end
+  end
+
   describe '.delay works for each group' do
     specify do
       Shoryuken.add_group('group1', 25)
@@ -108,6 +357,95 @@ RSpec.describe Shoryuken::Options do
       subject.add_queue('queue2', 2, 'group2')
 
       expect(subject.ungrouped_queues).to eq(%w[queue1 queue2 queue2])
+    end
+  end
+
+  describe '#aws_options' do
+    let(:options) { described_class.new }
+    let(:dir) { Dir.mktmpdir }
+
+    after { FileUtils.remove_entry(dir) }
+
+    def write_config(content)
+      FileUtils.mkdir_p(File.join(dir, 'config'))
+      File.write(File.join(dir, 'config', 'shoryuken.yml'), content)
+    end
+
+    it 'reads the aws section of config/shoryuken.yml in the current directory' do
+      write_config("aws:\n  region: <%= 'eu-west-1' %>\nconcurrency: 3\n")
+
+      expect(Dir.chdir(dir) { options.aws_options }).to eq(region: 'eu-west-1')
+      expect(options.options[:concurrency]).to eq(25)
+    end
+
+    it 'reads config/shoryuken.yml under the Rails root' do
+      write_config("aws:\n  region: eu-west-1\n")
+      stub_const('Rails', double(root: Pathname.new(dir)))
+
+      expect(options.aws_options).to eq(region: 'eu-west-1')
+    end
+
+    it 'falls back to the current directory when Rails has no root yet' do
+      write_config("aws:\n  region: eu-west-1\n")
+      stub_const('Rails', double(root: nil))
+
+      expect(Dir.chdir(dir) { options.aws_options }).to eq(region: 'eu-west-1')
+    end
+
+    it 'falls back to the current directory when Rails does not respond to root' do
+      write_config("aws:\n  region: eu-west-1\n")
+      stub_const('Rails', Module.new)
+
+      expect(Dir.chdir(dir) { options.aws_options }).to eq(region: 'eu-west-1')
+    end
+
+    it 'warns and returns an empty hash when the file cannot be read' do
+      allow(options.logger).to receive(:warn)
+
+      write_config("aws:\n  region: <%= Rails.env %>\n")
+      expect(Dir.chdir(dir) { options.aws_options }).to eq({})
+
+      write_config("aws: [\n")
+      expect(Dir.chdir(dir) { options.aws_options }).to eq({})
+
+      write_config("aws: us-east-1\n")
+      expect(Dir.chdir(dir) { options.aws_options }).to eq({})
+
+      write_config("aws:\n  region: <%= 1 + %>\n")
+      expect(Dir.chdir(dir) { options.aws_options }).to eq({})
+
+      expect(options.logger).to have_received(:warn).with(/Could not read .*NameError/).once
+      expect(options.logger).to have_received(:warn).with(/Could not read .*: SyntaxError/).once
+      expect(options.logger).to have_received(:warn).with(/Could not read .*Psych::SyntaxError/).once
+      expect(options.logger).to have_received(:warn).with(/aws section of .* is not a mapping/).once
+    end
+
+    it 'returns an empty hash without the file or without an aws section' do
+      expect(Dir.chdir(dir) { options.aws_options }).to eq({})
+
+      write_config("concurrency: 3\n")
+
+      expect(Dir.chdir(dir) { options.aws_options }).to eq({})
+    end
+
+    it 'prefers options[:aws] when it is set' do
+      write_config("aws:\n  region: eu-west-1\n")
+      options.options[:aws] = { region: 'us-east-1' }
+
+      expect(Dir.chdir(dir) { options.aws_options }).to eq(region: 'us-east-1')
+    end
+
+    it 'ignores config/shoryuken.yml once another config file was loaded' do
+      write_config("aws:\n  region: eu-west-1\n")
+      options.options[:config_file] = 'other.yml'
+
+      expect(Dir.chdir(dir) { options.aws_options }).to eq({})
+    end
+
+    it 'builds the default sqs_client from them' do
+      write_config("aws:\n  region: eu-west-1\n  stub_responses: true\n")
+
+      expect(Dir.chdir(dir) { options.sqs_client.config.region }).to eq('eu-west-1')
     end
   end
 
@@ -173,15 +511,17 @@ RSpec.describe Shoryuken::Options do
       subject.register_worker('default', TestWorker)
       expect(subject.worker_registry.workers('default')).to eq([TestWorker])
 
-      class Test2Worker
-        include Shoryuken::Worker
+      test2_worker = stub_const(
+        'Test2Worker',
+        Class.new do
+          include Shoryuken::Worker
 
-        shoryuken_options queue: 'default'
+          def perform(sqs_msg, body); end
+        end
+      )
+      test2_worker.shoryuken_options queue: 'default'
 
-        def perform(sqs_msg, body); end
-      end
-
-      expect(subject.worker_registry.workers('default')).to eq([Test2Worker])
+      expect(subject.worker_registry.workers('default')).to eq([TestWorker, test2_worker])
     end
 
     it 'raises an exception when mixing batchable with non batchable' do
@@ -189,18 +529,59 @@ RSpec.describe Shoryuken::Options do
       TestWorker.get_shoryuken_options['batch'] = true
       subject.register_worker('default', TestWorker)
 
-      expect {
-        class BatchableWorker
+      batchable_worker = stub_const(
+        'BatchableWorker',
+        Class.new do
           include Shoryuken::Worker
-
-          shoryuken_options queue: 'default', batch: true
 
           def perform(sqs_msg, body); end
         end
-      }.to raise_error(
+      )
+
+      expect { batchable_worker.shoryuken_options queue: 'default', batch: true }.to raise_error(
         'Could not register BatchableWorker for default, because TestWorker is already registered for this queue, ' \
         "and Shoryuken doesn't support a batchable worker for a queue with multiple workers"
       )
+    end
+
+    it 'registers a batchable worker again for the same queue' do
+      subject.worker_registry.clear
+      TestWorker.get_shoryuken_options['batch'] = true
+      subject.register_worker('default', TestWorker)
+      subject.register_worker('default', TestWorker)
+
+      expect(subject.worker_registry.workers('default')).to eq([TestWorker])
+    end
+
+    it 'registers a reloaded batchable worker with the same name again for the same queue' do
+      subject.worker_registry.clear
+      TestWorker.get_shoryuken_options['batch'] = true
+      subject.register_worker('default', TestWorker)
+
+      reloaded_worker = stub_const(
+        'TestWorker',
+        Class.new do
+          include Shoryuken::Worker
+
+          def perform(sqs_msgs, bodies); end
+        end
+      )
+      reloaded_worker.shoryuken_options queue: 'default', batch: true
+
+      expect(subject.worker_registry.workers('default')).to eq([reloaded_worker])
+    end
+
+    it 'raises when an anonymous worker is registered on a queue with an anonymous batchable worker' do
+      subject.worker_registry.clear
+      Class.new do
+        include Shoryuken::Worker
+
+        shoryuken_options queue: 'default', batch: true
+      end
+
+      expect {
+        subject.register_worker('default', Class.new { include Shoryuken::Worker })
+      }.to raise_error(Shoryuken::Errors::InvalidWorkerRegistrationError)
     end
   end
 
@@ -265,8 +646,14 @@ RSpec.describe Shoryuken::Options do
 
     context 'when set to a class' do
       before do
-        class Foo < Shoryuken::Polling::BaseStrategy; end
-        class Bar < Shoryuken::Polling::BaseStrategy; end
+        constructible = Class.new(Shoryuken::Polling::BaseStrategy) do
+          def initialize(*)
+            super()
+          end
+        end
+
+        stub_const('Foo', Class.new(constructible))
+        stub_const('Bar', Class.new(constructible))
 
         Shoryuken.options[:polling_strategy] = Foo
 
@@ -285,7 +672,13 @@ RSpec.describe Shoryuken::Options do
 
     context 'when set via add_group' do
       before do
-        class Baz < Shoryuken::Polling::BaseStrategy; end
+        constructible = Class.new(Shoryuken::Polling::BaseStrategy) do
+          def initialize(*)
+            super()
+          end
+        end
+
+        stub_const('Baz', constructible)
 
         Shoryuken.groups.clear
         Shoryuken.add_group('custom_group', 25, polling_strategy: Baz)

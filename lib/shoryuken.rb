@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'aws-sdk-sqs'
+require 'erb'
 require 'json'
 require 'logger'
 require 'time'
@@ -11,7 +12,8 @@ require 'yaml'
 
 # Set up Zeitwerk loader
 loader = Zeitwerk::Loader.for_gem
-loader.ignore("#{__dir__}/active_job")
+# for_gem roots the loader at the path this file was loaded by; __dir__ resolves symlinks.
+loader.ignore("#{File.dirname(__FILE__)}/active_job")
 loader.setup
 
 # Shoryuken is a super efficient AWS SQS thread based message processor.
@@ -85,6 +87,7 @@ module Shoryuken
     :launcher_executor,
     :launcher_executor=,
     :polling_strategy,
+    :resolve_polling_strategy,
     :start_callback,
     :start_callback=,
     :stop_callback,
@@ -100,12 +103,15 @@ module Shoryuken
     :sqs_client_receive_message_opts,
     :sqs_client_receive_message_opts=,
     :receive_message_opts_for,
+    :receive_message_opts_raw,
+    :queue_group,
     :exception_handlers,
     :exception_handlers=,
     :options,
     :logger,
     :logger=,
     :register_worker,
+    :configure,
     :configure_server,
     :server?,
     :server_middleware,
@@ -127,7 +133,12 @@ module Shoryuken
 end
 
 if Shoryuken.active_job?
-  require 'active_job/extensions'
-  require 'active_job/queue_adapters/shoryuken_adapter'
-  require 'active_job/queue_adapters/shoryuken_concurrent_send_adapter'
+  Shoryuken::ActiveJobRegistration.register
+elsif defined?(ActiveSupport) || Gem.loaded_specs.key?('activejob')
+  # Active Job may load after this gem. Its load hook lives in ActiveSupport, which Active Job itself
+  # requires, so registering there covers both require orders. Rails runs before_configuration before the
+  # application class body, which may name an adapter constant before ActiveJob::Base loads.
+  require 'active_support'
+  ActiveSupport.on_load(:active_job) { Shoryuken::ActiveJobRegistration.register }
+  ActiveSupport.on_load(:before_configuration) { Shoryuken::ActiveJobRegistration.register if Shoryuken.active_job? }
 end

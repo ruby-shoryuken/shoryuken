@@ -31,8 +31,8 @@ module Shoryuken
   #     sent_timestamp = sqs_msg.attributes['SentTimestamp']
   #
   #     # Access custom message attributes
-  #     priority = sqs_msg.message_attributes['Priority']&.[]('StringValue')
-  #     user_id = sqs_msg.message_attributes['UserId']&.[]('StringValue')
+  #     priority = sqs_msg.message_attributes['Priority']&.string_value
+  #     user_id = sqs_msg.message_attributes['UserId']&.string_value
   #   end
   class Message
     extend Forwardable

@@ -42,11 +42,19 @@ require 'singleton'
 
 require_relative 'integration_helpers/data_collector'
 require_relative 'integration_helpers/cleanup_helper'
+require_relative 'integration_helpers/dead_letter_queue_helper'
+require_relative 'integration_helpers/error_helper'
+require_relative 'integration_helpers/packaging_helper'
 require_relative 'integration_helpers/process_helper'
+require_relative 'integration_helpers/queue_state_helper'
 
 module IntegrationsHelper
   include CleanupHelper
+  include DeadLetterQueueHelper
+  include ErrorHelper
+  include PackagingHelper
   include ProcessHelper
+  include QueueStateHelper
 
   class TestFailure < StandardError; end
 
@@ -108,7 +116,7 @@ module IntegrationsHelper
   def delete_test_queue(queue_name)
     queue_url = Shoryuken::Client.sqs.get_queue_url(queue_name: queue_name).queue_url
     Shoryuken::Client.sqs.delete_queue(queue_url: queue_url)
-  rescue Aws::SQS::Errors::NonExistentQueue
+  rescue Aws::SQS::Errors::NonExistentQueue, Aws::SQS::Errors::QueueDoesNotExist
   end
 
   def create_fifo_queue(queue_name, attributes: {})
@@ -118,16 +126,6 @@ module IntegrationsHelper
         'ContentBasedDeduplication' => 'true'
       }.merge(attributes)
     )
-  end
-
-  # Messages in a queue, visible and in flight
-  def queue_size(queue_name)
-    queue_url = Shoryuken::Client.sqs.get_queue_url(queue_name: queue_name).queue_url
-
-    Shoryuken::Client.sqs.get_queue_attributes(
-      queue_url: queue_url,
-      attribute_names: %w[ApproximateNumberOfMessages ApproximateNumberOfMessagesNotVisible]
-    ).attributes.values.sum(&:to_i)
   end
 
   # Poll until condition met

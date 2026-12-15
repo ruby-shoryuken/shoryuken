@@ -1,15 +1,25 @@
 name: Specs
 on:
-  - push
-  - pull_request
+  push:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
 permissions:
   contents: read
 jobs:
+  # Docs-only changes skip the jobs below; CI Success still reports success
+  changes:
+    if: github.event.pull_request.draft != true
+    uses: ./.github/workflows/ci_changes.yml
+
   specs:
     name: Specs
+    needs: changes
+    if: (needs.changes.outputs.code == 'true') && github.event.pull_request.draft != true
     strategy:
       matrix:
-        ruby: ['3.3', '3.4', '4.0']
+        ruby: ['3.3', '3.4', '4.0', '4.1.0-preview1']
+    # Ruby previews are informational and must not block merging
+    continue-on-error: ${{ contains(matrix.ruby, 'preview') }}
     runs-on: ubuntu-latest
     # Unit specs finish in under a minute; fail fast instead of letting a
     # wedged runner occupy the job slot for the 6-hour default
@@ -18,7 +28,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: ruby/setup-ruby@e81a8fa391b11a595c1b7ed84177cc0fe02faf83 # v1.328.0
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with:
           ruby-version: ${{ matrix.ruby }}
           bundler-cache: true
@@ -49,12 +59,18 @@ jobs:
 
   integrations:
     name: Integrations
+    needs: changes
+    if: (needs.changes.outputs.code == 'true') && github.event.pull_request.draft != true
     strategy:
       matrix:
-        ruby: ['3.3', '3.4', '4.0']
+        ruby: ['3.3', '3.4', '4.0', '4.1.0-preview1']
+    continue-on-error: ${{ contains(matrix.ruby, 'preview') }}
     runs-on: ubuntu-latest
-    # Integration specs normally take ~4 minutes
-    timeout-minutes: 15
+    # Integration specs take ~12-14 minutes (208 specs, each in its own process) and longer on
+    # the preview Ruby, whose process start is slower. The step limit below fails a slow or hung
+    # run; a step timeout is a failure, which continue-on-error forgives for the preview, while a
+    # job timeout is a cancellation, which it does not and which fails CI Success.
+    timeout-minutes: 30
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -71,27 +87,31 @@ jobs:
           done
           '
 
-      - uses: ruby/setup-ruby@e81a8fa391b11a595c1b7ed84177cc0fe02faf83 # v1.328.0
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with:
           ruby-version: ${{ matrix.ruby }}
           bundler-cache: true
 
       - name: Run integration specs
+        timeout-minutes: 20
         run: bundle exec rake spec:integration
 
   ci-success:
     name: CI Success
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    if: always()
+    if: (always()) && github.event.pull_request.draft != true
     needs:
+      - changes
       - specs
       - integrations
     steps:
+      # Skipped jobs are fine only when the change is docs-only
       - name: Check all jobs passed
         if: |
+          needs.changes.result != 'success' ||
           contains(needs.*.result, 'failure') ||
           contains(needs.*.result, 'cancelled') ||
-          contains(needs.*.result, 'skipped')
+          (needs.changes.outputs.code != 'false' && contains(needs.*.result, 'skipped'))
         run: exit 1
       - run: echo "All CI checks passed!"

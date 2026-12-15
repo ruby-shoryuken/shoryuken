@@ -106,6 +106,40 @@ RSpec.describe Shoryuken::Worker do
       expect(ChildWorker.get_shoryuken_options['auto_delete']).to eq(true)
     end
 
+    it 'keeps the options of a worker with a prepended module and of its subclass' do
+      module PrependedWorkerExtension; end
+
+      class PrependedParentWorker
+        include Shoryuken::Worker
+        prepend PrependedWorkerExtension
+
+        shoryuken_options queue: 'prepended_queue', auto_delete: true
+      end
+
+      class PrependedChildWorker < PrependedParentWorker
+        shoryuken_options queue: 'prepended_child_queue'
+      end
+
+      expect(PrependedParentWorker.get_shoryuken_options['queue']).to eq('prepended_queue')
+      expect(PrependedChildWorker.get_shoryuken_options['queue']).to eq('prepended_child_queue')
+      expect(PrependedChildWorker.get_shoryuken_options['auto_delete']).to eq(true)
+      expect(PrependedParentWorker.new.shoryuken_options_hash['queue']).to eq('prepended_queue')
+      expect(PrependedChildWorker.new.shoryuken_options_hash['queue']).to eq('prepended_child_queue')
+      expect(Shoryuken.worker_registry.workers('prepended_queue')).to eq([PrependedParentWorker])
+      expect(Shoryuken.worker_registry.workers('prepended_child_queue')).to eq([PrependedChildWorker])
+    end
+
+    it 'keeps options set on the singleton class of an instance to that instance' do
+      worker = TestWorker.new
+      other_worker = TestWorker.new
+
+      worker.singleton_class.shoryuken_options_hash = { 'queue' => 'instance_queue' }
+
+      expect(worker.shoryuken_options_hash['queue']).to eq('instance_queue')
+      expect(other_worker.shoryuken_options_hash['queue']).to eq('default')
+      expect(TestWorker.get_shoryuken_options['queue']).to eq('default')
+    end
+
     it 'accepts every known worker option' do
       expect do
         Class.new do
@@ -127,6 +161,24 @@ RSpec.describe Shoryuken::Worker do
         .to raise_error(Shoryuken::Errors::InvalidConfigurationError, /TypoTestWorker\.auto_delte/)
 
       expect(Shoryuken.worker_registry.workers('typo_queue')).to be_empty
+    end
+
+    it 'raises on an unsupported body_parser, naming the worker' do
+      worker = stub_const('ParserTestWorker', Class.new { include Shoryuken::Worker })
+
+      expect { worker.shoryuken_options(queue: 'parser_queue', body_parser: :JSON) }
+        .to raise_error(Shoryuken::Errors::InvalidConfigurationError, /ParserTestWorker\.body_parser/)
+
+      expect(Shoryuken.worker_registry.workers('parser_queue')).to be_empty
+    end
+
+    it 'raises on an unsupported body_parser from the default worker options' do
+      allow(Shoryuken).to receive(:default_worker_options)
+        .and_return('queue' => 'default', 'body_parser' => 'json')
+      worker = stub_const('DefaultParserTestWorker', Class.new { include Shoryuken::Worker })
+
+      expect { worker.shoryuken_options(queue: 'default_parser_queue') }
+        .to raise_error(Shoryuken::Errors::InvalidConfigurationError, /DefaultParserTestWorker\.body_parser/)
     end
   end
 

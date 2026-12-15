@@ -12,6 +12,12 @@ Metrics/BlockLength:
     - context
   CountAsOne:
     - method_call
+  Exclude:
+    - 'bin/integrations'
+    # shoryuken_class_attribute defines each attribute's readers and writers in one block
+    - 'lib/shoryuken/worker.rb'
+    # The global before hook resets all shared state in one block
+    - 'spec/spec_helper.rb'
 
 Metrics/PerceivedComplexity:
   Enabled: false
@@ -91,6 +97,28 @@ Lint/SuppressedException:
 
 Lint/AssignmentInCondition:
   Enabled: false
+
+Style/StderrPuts:
+  Exclude:
+    # warn prints nothing under -W0, so a [FAIL] line must not depend on it
+    - 'bin/cli/base.rb'
+
+# The processor re-raises everything after running the exception handlers; the manager
+# keeps it from reaching a custom launcher_executor's threads
+Lint/RescueException:
+  Exclude:
+    - 'lib/shoryuken/manager.rb'
+    - 'lib/shoryuken/processor.rb'
+
+Lint/ConstantDefinitionInBlock:
+  Exclude:
+    - 'spec/lib/shoryuken/processor_spec.rb'
+    - 'spec/lib/shoryuken/worker_spec.rb'
+
+# get_shoryuken_options is public worker API
+Naming/AccessorMethodName:
+  Exclude:
+    - 'lib/shoryuken/worker.rb'
 
 Style/DoubleNegation:
   Enabled: false

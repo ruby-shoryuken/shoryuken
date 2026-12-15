@@ -4,6 +4,9 @@
     "config:recommended"
   ],
   "minimumReleaseAge": "7 days",
+  "labels": [
+    "dependencies"
+  ],
   "includePaths": [
     ".ruby-version",
     "Gemfile",
@@ -89,6 +92,13 @@
     "enabled": true,
     "schedule": [
       "before 4am on the first day of the month"
+    ]
+  },
+  "automerge": false,
+  "osvVulnerabilityAlerts": true,
+  "vulnerabilityAlerts": {
+    "labels": [
+      "security"
     ]
   }
 }

@@ -107,6 +107,28 @@ module Shoryuken
           hash
         end
 
+        # Copies the registered CurrentAttributes of the current thread
+        #
+        # @return [Hash{String => Hash}] class names mapped to their attributes
+        def current_attributes_snapshot
+          CurrentAttributes.cattrs.to_h { |_key, klass_name| [klass_name, klass_name.constantize.attributes.dup] }
+        end
+
+        # Sets the CurrentAttributes of a snapshot around the block, restoring the previous values after it
+        #
+        # @param snapshot [Hash{String => Hash}, nil] attributes from {#current_attributes_snapshot}, nil when the job
+        #   was enqueued before {CurrentAttributes.persist} was called
+        # @yield the send
+        # @return [Object] the block result
+        def with_current_attributes(snapshot, &block)
+          return yield unless snapshot
+
+          # A proc, not a lambda: CurrentAttributes.set yields the instance to the block
+          snapshot
+            .reduce(block) { |inner, (klass_name, attrs)| proc { klass_name.constantize.set(attrs, &inner) } }
+            .call
+        end
+
         # Computes the FIFO deduplication id of a job body without the CurrentAttributes keys, which #message adds
         # after the id is computed: an id generated for a sent body is then recognised when the job is enqueued again
         #
@@ -134,13 +156,12 @@ module Shoryuken
             klass = klass_name.constantize
 
             begin
-              attrs = Serializer.deserialize(hash[key])
-              attrs.each do |attr_name, value|
-                klass.public_send(:"#{attr_name}=", value) if klass.respond_to?(:"#{attr_name}=")
-              end
+              # Only declared attributes: other class-level writers (e.g. defaults=) would change the class itself.
+              # Keys of attributes removed between enqueue and execute are skipped too.
+              declared = Serializer.deserialize(hash[key]).select { |attr_name, _| klass.defaults.key?(attr_name.to_sym) }
+              declared.each { |attr_name, value| klass.public_send(:"#{attr_name}=", value) }
             rescue => e
               # Log but don't fail if attributes can't be restored
-              # (e.g., attribute removed between enqueue and execute)
               Shoryuken.logger.warn("Failed to restore CurrentAttributes #{klass_name}: #{e.message}")
             end
           end
@@ -165,8 +186,20 @@ module Shoryuken
           # context at enqueue, a different producer, or persist configured after
           # the message was queued). CurrentAttributes are thread-local and the
           # pool reuses threads, so that value would surface in the next job.
+          #
+          # A reset that raises (e.g. in a before_reset callback) may keep this job's values, so they are then set to the
+          # defaults of a new instance directly: raising here would fail this job and still leave them to the next one.
           CurrentAttributes.cattrs&.each_value do |klass_name|
-            klass_name.constantize.reset
+            klass = klass_name.constantize
+
+            begin
+              klass.reset
+            rescue => e
+              klass.instance.attributes = klass.new.attributes
+              Shoryuken.logger.warn(
+                "Failed to reset CurrentAttributes #{klass_name}, set its attributes to the defaults: #{e.message}"
+              )
+            end
           rescue => e
             Shoryuken.logger.warn("Failed to reset CurrentAttributes #{klass_name}: #{e.message}")
           end

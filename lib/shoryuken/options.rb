@@ -25,7 +25,6 @@ module Shoryuken
     # @return [Boolean] whether to enable ActiveJob queue name prefixing
     # @return [Boolean] whether to cache SQS visibility timeout
     # @return [Hash{String => Hash}] the configured processing groups
-    # @return [Object] the executor used to launch workers
     # @return [Proc] the code reloader proc for development environments
     # @return [Boolean] whether code reloading is enabled
     # @return [Proc, nil] callback to execute when server starts
@@ -37,10 +36,25 @@ module Shoryuken
       :active_job_queue_name_prefixing, :active_job_fifo_message_deduplication,
       :fifo_message_deduplication,
       :cache_visibility_timeout,
-      :groups, :launcher_executor, :reloader, :enable_reloading,
+      :groups, :reloader, :enable_reloading,
       :start_callback, :stop_callback, :worker_executor, :worker_registry,
       :exception_handlers
     )
+
+    # Executor the launcher runs the dispatch loops and the workers on. When nil, the launcher uses its own
+    # `Concurrent::CachedThreadPool`. It does not have to be a concurrent-ruby executor: any object with these
+    # methods works:
+    # - `post { ... }` runs the block on another thread and returns without waiting for it, or raises
+    #   `Concurrent::RejectedExecutionError` when it rejects it. The dispatch loop posts its next cycle from inside the
+    #   block, so an executor that runs it in the calling thread overflows the stack
+    # - `running?` returns false once the executor is shut down
+    # - `shutdown` stops accepting new blocks and lets the posted ones finish
+    # - `wait_for_termination(timeout)` waits up to `timeout` seconds (nil: no limit) for the posted blocks to
+    #   finish and returns true when they did
+    # - `kill` stops the posted blocks that did not finish in time
+    #
+    # @return [#post, #running?, #shutdown, #wait_for_termination, #kill, nil] the executor used to launch workers
+    attr_accessor :launcher_executor
 
     # @return [Hash] the default options for workers
     # @return [Aws::SQS::Client] the SQS client instance
@@ -89,6 +103,8 @@ module Shoryuken
       concurrency ||= options[:concurrency]
       delay ||= options[:delay]
 
+      # the ||= must stay the last expression: it is add_group's return value
+      @queue_group_index = nil
       groups[group] ||= {
         concurrency: concurrency,
         delay: delay,
@@ -107,6 +123,7 @@ module Shoryuken
       weight.times do
         groups[group][:queues] << queue
       end
+      @queue_group_index = nil
     end
 
     # Returns all queues from all groups
@@ -121,8 +138,19 @@ module Shoryuken
     # @param group [String] the name of the group
     # @return [Class] the polling strategy class to use
     def polling_strategy(group)
-      strategy = groups[group].to_h[:polling_strategy] ||
-                 (group == 'default' ? options : options[:groups].to_h[group]).to_h[:polling_strategy]
+      resolve_polling_strategy(
+        groups[group].to_h[:polling_strategy] ||
+        (group == 'default' ? options : options[:groups].to_h[group]).to_h[:polling_strategy]
+      )
+    end
+
+    # Resolves a polling strategy setting to its class
+    #
+    # @param strategy [Class, String, nil] a strategy class, a built-in or constant name, or nil for the default
+    # @return [Class] the polling strategy class
+    # @raise [Errors::InvalidPollingStrategyError] if a String names no constant, or the value or the named
+    #   constant is not a polling strategy
+    def resolve_polling_strategy(strategy)
       case strategy
       when 'WeightedRoundRobin', nil # Default case
         Polling::WeightedRoundRobin
@@ -130,12 +158,14 @@ module Shoryuken
         Polling::StrictPriority
       when String
         begin
-          Object.const_get(strategy)
+          const = Object.const_get(strategy)
         rescue NameError
           raise Errors::InvalidPollingStrategyError, "#{strategy} is not a valid polling_strategy"
         end
-      when Class
-        strategy
+
+        polling_strategy!(const)
+      else
+        polling_strategy!(strategy)
       end
     end
 
@@ -147,12 +177,32 @@ module Shoryuken
       groups[group].to_h.fetch(:delay, options[:delay]).to_f
     end
 
-    # Returns the SQS client, initializing a default one if needed.
-    # Uses AWS configuration from options[:aws] if available.
+    # Returns the SQS client, initializing a default one from {#aws_options} if needed
     #
     # @return [Aws::SQS::Client] the SQS client
     def sqs_client
-      @sqs_client ||= Aws::SQS::Client.new(options[:aws])
+      @sqs_client ||= Aws::SQS::Client.new(aws_options)
+    end
+
+    # Returns the options the default SQS client is built with: options[:aws] when it is set or a config file was
+    # loaded, else the aws section of config/shoryuken.yml. A default file that cannot be read is skipped with a warning
+    #
+    # @api private
+    # @return [Hash] the options for Aws::SQS::Client.new
+    def aws_options
+      return options[:aws] if options[:config_file] || !options[:aws].to_h.empty?
+
+      path = default_config_file
+      return {} unless File.file?(path)
+
+      aws = EnvironmentLoader.read_config_file(path)[:aws]
+      return aws if aws.is_a?(Hash)
+
+      logger.warn("The aws section of #{path} is not a mapping, ignoring it") unless aws.nil?
+      {}
+    rescue StandardError, SyntaxError => e
+      logger.warn("Could not read the aws section of #{path}, ignoring it: #{e.class}: #{e.message.lines.first&.chomp}")
+      {}
     end
 
     # Sets the SQS client receive message options for the default group
@@ -170,10 +220,34 @@ module Shoryuken
     # @param group [String, nil] the group the queue is fetched by
     # @return [Hash] a copy of the options, empty when none are set
     def receive_message_opts_for(queue, group)
-      options = sqs_client_receive_message_opts[queue]
-      options ||= sqs_client_receive_message_opts[group]
+      receive_message_opts_raw(queue, group).to_h.dup
+    end
 
-      options.to_h.dup
+    # Returns the receive message options that apply to a queue: its own options, else the options of the
+    # given group. Does not copy the result.
+    #
+    # @api private
+    # @param queue [String] the queue name
+    # @param group [String, nil] the group whose options apply when the queue has none
+    # @return [Hash, nil] the options, nil when neither the queue nor the group has any
+    def receive_message_opts_raw(queue, group)
+      opts = sqs_client_receive_message_opts
+      opts[queue] || opts[group]
+    end
+
+    # Returns the name of the group a queue belongs to. The queue to group index is built once and reused:
+    # this runs once per message and groups are fixed after boot.
+    #
+    # @api private
+    # @param queue [String] the queue name
+    # @return [String, nil] the name of the group the queue belongs to
+    def queue_group(queue)
+      index = @queue_group_index ||= build_queue_group_index
+      name = index[queue]
+      return name if name.nil? || groups.key?(name)
+
+      @queue_group_index = build_queue_group_index
+      @queue_group_index[queue]
     end
 
     # Returns the global options hash
@@ -212,6 +286,21 @@ module Shoryuken
       worker_registry.register_worker(*args)
     end
 
+    # Yields self in every process, the Shoryuken server included, for configuration that both the server and the
+    # processes that only send messages need, such as client middleware for jobs that send messages
+    #
+    # @yield [Shoryuken::Options] the options instance
+    # @return [void]
+    # @example
+    #   Shoryuken.configure do |config|
+    #     config.client_middleware do |chain|
+    #       chain.add MyClientMiddleware
+    #     end
+    #   end
+    def configure
+      yield self
+    end
+
     # Yields self if running as a server for server-specific configuration
     #
     # @yield [Shoryuken::Options] the options instance
@@ -230,7 +319,9 @@ module Shoryuken
       @_server_chain
     end
 
-    # Yields self unless running as a server for client-specific configuration
+    # Yields self unless running as a server for client-specific configuration. Client middleware added here does not
+    # run when a job sends a message from the server: add it in {#configure} or with a top-level {#client_middleware}
+    # block for every process
     #
     # @yield [Shoryuken::Options] the options instance
     # @return [void]
@@ -248,7 +339,8 @@ module Shoryuken
       @_client_chain
     end
 
-    # Returns the default worker options hash
+    # Returns the default worker options hash. Workers read them with String keys, so `shoryuken check` and
+    # `shoryuken start` fail on any other key
     #
     # @return [Hash{String => Object}] the default worker options
     def default_worker_options
@@ -329,22 +421,17 @@ module Shoryuken
       @active_job_fifo_message_deduplication
     end
 
-    # Checks whether Shoryuken auto-generates a content-based
-    # message_deduplication_id for raw FIFO sends (Worker.perform_async,
-    # Queue#send_message / #send_messages). When disabled, distinct sends of an
-    # identical body are no longer silently deduplicated by SQS - you must then
-    # provide a message_deduplication_id yourself or enable
+    # Checks whether Shoryuken auto-generates a content-based message_deduplication_id for raw FIFO sends
+    # (Worker.perform_async, Queue#send_message / #send_messages). When disabled, distinct sends of an identical body are no
+    # longer silently deduplicated by SQS - you must then provide a message_deduplication_id yourself or enable
     # ContentBasedDeduplication on the queue.
     #
-    # ActiveJob enqueues are primarily controlled by
-    # #active_job_fifo_message_deduplication?. When that is enabled the adapter
-    # sets a content-based message_deduplication_id itself (from the body minus
-    # job_id/enqueued_at) before the raw send, so this flag is a no-op for them.
-    # When it is disabled the adapter omits the id and this flag governs the
-    # fallback: left enabled (the default) each enqueue still gets a hash of the
-    # full serialized body - which includes the per-enqueue job_id, so distinct
-    # enqueues are NOT deduplicated - while disabling it drops the id entirely
-    # (then requiring an explicit id or the queue's ContentBasedDeduplication).
+    # ActiveJob enqueues are primarily controlled by #active_job_fifo_message_deduplication?. When that is enabled the
+    # adapter sets a content-based message_deduplication_id itself (from the body minus job_id/enqueued_at) before the raw
+    # send, so this flag is a no-op for them. When it is disabled the adapter omits the id and this flag governs the
+    # fallback: left enabled (the default) each enqueue still gets a hash of the full serialized body - which includes the
+    # per-enqueue job_id, so distinct enqueues are NOT deduplicated - while disabling it drops the id entirely (then
+    # requiring an explicit id or the queue's ContentBasedDeduplication).
     #
     # @return [Boolean] true if FIFO deduplication id generation is enabled
     def fifo_message_deduplication?
@@ -352,6 +439,79 @@ module Shoryuken
     end
 
     private
+
+    # Returns the value when it can run as a polling strategy, raising when it cannot
+    #
+    # @param value [Object] a strategy class or any other value
+    # @return [Class] the strategy class
+    # @raise [Errors::InvalidPollingStrategyError] unless the value is a polling strategy class
+    def polling_strategy!(value)
+      return value if polling_strategy_class?(value)
+
+      raise Errors::InvalidPollingStrategyError, "#{value} is not a valid polling_strategy"
+    end
+
+    # Checks whether a value is a class Shoryuken can run as a polling strategy: the launcher builds it with
+    # new(queues, delay) and the manager calls #next_queue and #messages_found on it. #active_queues is not
+    # required: only debug logging reads it, so requiring it would reject strategies that run today. A class
+    # that forwards unknown methods (method_missing) or builds itself with its own new answers or builds what
+    # Shoryuken cannot inspect statically, and runs on main, so it stays valid.
+    #
+    # @param value [Object] the value to check
+    # @return [Boolean] true when the value is a polling strategy class
+    def polling_strategy_class?(value)
+      return false unless value.is_a?(Class)
+      return false unless strategy_methods?(value)
+
+      strategy_buildable?(value)
+    end
+
+    # Checks whether the class answers the two manager methods itself or through method_missing
+    #
+    # @param value [Class] the class to check
+    # @return [Boolean] true when both methods are defined or unknown methods are forwarded
+    def strategy_methods?(value)
+      return true if value.instance_method(:method_missing).owner != BasicObject
+
+      value.method_defined?(:next_queue) && value.method_defined?(:messages_found)
+    end
+
+    # Checks whether new(queues, delay) can build the class: a class with its own new decides; else initialize
+    # must take the two positional arguments the launcher passes and no required keyword
+    #
+    # @param value [Class] the class to check
+    # @return [Boolean] true when two positional arguments build the class
+    def strategy_buildable?(value)
+      return true if value.method(:new).owner != Class
+
+      params = value.instance_method(:initialize).parameters
+      return false if params.any? { |kind, _name| kind == :keyreq }
+
+      required = params.count { |kind, _name| kind == :req }
+      return false if required > 2
+      return true if params.any? { |kind, _name| kind == :rest }
+
+      required + params.count { |kind, _name| kind == :opt } >= 2
+    end
+
+    # Builds the queue to group index from the current groups
+    #
+    # @return [Hash{String => String}] the group name of each queued queue
+    def build_queue_group_index
+      groups.each_with_object({}) do |(group, options), index|
+        options[:queues].each { |queue| index[queue] ||= group }
+      end
+    end
+
+    # Returns the path of config/shoryuken.yml under the Rails root when Rails is loaded, else under the current
+    # directory
+    #
+    # @return [String] the path, which may not exist
+    def default_config_file
+      root = ::Rails.root if defined?(::Rails) && ::Rails.respond_to?(:root)
+
+      File.join((root || Dir.pwd).to_s, 'config', 'shoryuken.yml')
+    end
 
     # Creates the default server middleware chain
     #

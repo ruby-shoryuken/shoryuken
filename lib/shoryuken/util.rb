@@ -73,18 +73,26 @@ module Shoryuken
     # @param body [Object, nil] the parsed message body
     # @return [String] the worker display name
     def worker_name(worker_class, sqs_msg, body = nil)
-      if Shoryuken.active_job? \
-          && !sqs_msg.is_a?(Array) \
-          && sqs_msg.message_attributes \
-          && sqs_msg.message_attributes['shoryuken_class'] \
-          && sqs_msg.message_attributes['shoryuken_class'][:string_value] \
-          == 'Shoryuken::ActiveJob::JobWrapper' \
-          && body
-
+      if worker_class.name == 'Shoryuken::ActiveJob::JobWrapper' && !sqs_msg.is_a?(Array) && body.is_a?(Hash)
         "ActiveJob/#{body['job_class']}"
       else
         worker_class.to_s
       end
+    end
+
+    private
+
+    # Returns the visibility timeout that applies to a message of the queue: the receive-time visibility_timeout
+    # when it is set, else the queue's VisibilityTimeout attribute.
+    #
+    # @param queue [String] the queue name
+    # @return [Integer] the visibility timeout in seconds
+    def message_visibility_timeout(queue)
+      opts = Shoryuken.sqs_client_receive_message_opts
+      # resolving the queue's group only pays off when some receive option can carry a visibility_timeout
+      group = Shoryuken.queue_group(queue) if opts.any? { |_name, o| o && o[:visibility_timeout] }
+      options = Shoryuken.receive_message_opts_raw(queue, group)
+      (options && options[:visibility_timeout]) || Shoryuken::Client.queues(queue).visibility_timeout
     end
   end
 end
