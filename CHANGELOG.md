@@ -1,5 +1,10 @@
 ## [Unreleased]
 
+- Fix: `Shoryuken::Logging.logger=` set after `Shoryuken.logger` was read now takes effect
+  - `shoryuken -v` reads `Shoryuken.logger` to set the log level before `-r` files load; a logger set in a `-r`
+    file was ignored and the server kept logging to stdout
+  - Both setters now apply in any order, the last one set wins
+
 - Breaking: `shoryuken check` and `shoryuken start` fail for a key of `Shoryuken.default_worker_options` that is not
   a String
   - Workers read these options with String keys, so `Shoryuken.default_worker_options = { auto_delete: true }` and
