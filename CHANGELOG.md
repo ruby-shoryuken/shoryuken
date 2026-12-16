@@ -190,7 +190,7 @@
   - The global name is checked only with top-level `queues`: only the default group uses it
   - `Shoryuken::Errors::InvalidPollingStrategyError` is now a subclass of `Shoryuken::Errors::InvalidConfigurationError`
 
-- Change: `shoryuken start` prints an invalid option (`Shoryuken::Errors::InvalidConfigurationError` or a subclass) to
+- Fix: `shoryuken start` prints an invalid option (`Shoryuken::Errors::InvalidConfigurationError` or a subclass) to
   stderr as `[FAIL] <message> (<error class>)`, one line per invalid option, and exits 1, without a backtrace
 
 - Breaking: ActiveJob `set(wait:)` and `set(wait_until:)` round a delay up to whole seconds, as a raw worker
@@ -248,11 +248,11 @@
     `Shoryuken::Errors::InvalidDelayError` and a delay on a FIFO queue raises
     `Shoryuken::Errors::FifoDelayNotSupportedError`, both before any job is sent
 
-- Change: `ShoryukenAdapter` and `ShoryukenConcurrentSendAdapter` inherit from
+- Fix: `ShoryukenAdapter` and `ShoryukenConcurrentSendAdapter` inherit from
   `ActiveJob::QueueAdapters::AbstractAdapter` also when Active Job is used without Rails
   - They inherited from `Object` there
 
-- Change: A raw worker `perform_at`/`perform_in` sends a time in the past or a negative interval with a delay of 0
+- Breaking: A raw worker `perform_at`/`perform_in` sends a time in the past or a negative interval with a delay of 0
   and raises `Shoryuken::Errors::FifoDelayNotSupportedError` for a delay on a FIFO queue, as the ActiveJob adapter does
   - Both cases raised `Aws::SQS::Errors::InvalidParameterValue` from SQS
   - The FIFO check runs before the send; code that rescues `Aws::SQS::Errors::InvalidParameterValue` for it must
