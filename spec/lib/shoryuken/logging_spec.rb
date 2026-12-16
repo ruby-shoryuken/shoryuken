@@ -277,8 +277,8 @@ RSpec.describe Shoryuken::Logging do
     end
 
     it 'sets a null logger with Shoryuken.logger = nil' do
+      expect(Logger).to receive(:new).with('/dev/null').and_call_original
       Shoryuken.logger = nil
-      expect(Shoryuken.logger).not_to be(@default_logger)
       expect(Shoryuken.logger).to be_a(Logger)
     end
   end

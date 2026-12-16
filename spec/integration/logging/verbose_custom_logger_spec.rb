@@ -41,4 +41,5 @@ with_queue_and_dir do |queue, dir|
 
   refute(output.include?('Starting'), "the default logger must not get the launcher line: #{output}")
   refute(output.include?('worker performed'), "the default logger must not get the worker line: #{output}")
+  refute(output.include?('completed in:'), "the default logger must not get the Timing line: #{output}")
 end

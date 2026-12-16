@@ -4,6 +4,9 @@
   - `shoryuken -v` reads `Shoryuken.logger` to set the log level before `-r` files load; a logger set in a `-r`
     file was ignored and the server kept logging to stdout
   - Both setters now apply in any order, the last one set wins
+  - `shoryuken -L` now always points the log at the file: 7.0 kept the old logger when `Shoryuken.logger` had been
+    read or set before the logfile was opened, so `-L` was ignored or lost to a logger set in a Rails
+    initializer; `-L` now applies as the last writer, as in 6.2.1
 
 - Breaking: `shoryuken check` and `shoryuken start` fail for a key of `Shoryuken.default_worker_options` that is not
   a String
