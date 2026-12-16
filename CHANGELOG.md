@@ -702,7 +702,7 @@
   - `shoryuken/extensions/active_job_extensions` is now `active_job/extensions`
   - [#902](https://github.com/ruby-shoryuken/shoryuken/pull/902)
 
-- Breaking: `shoryuken start` with `-C` passes the `aws` section of that file to `Aws::SQS::Client.new`
+- Breaking: `shoryuken start` with `-C` passes the `aws` section of that file to `Aws::SQS::Client.new` when `Shoryuken.sqs_client` is not set
   - 6.x read the section but did not use it
   - A key that is not an `Aws::SQS::Client` option stops the process at boot with `ArgumentError`
   - A valid `region`, `endpoint`, or credentials key wins over the AWS SDK settings
