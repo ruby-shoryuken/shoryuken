@@ -702,6 +702,13 @@
   - `shoryuken/extensions/active_job_extensions` is now `active_job/extensions`
   - [#902](https://github.com/ruby-shoryuken/shoryuken/pull/902)
 
+- Breaking: `shoryuken start` with `-C` passes the `aws` section of that file to `Aws::SQS::Client.new`
+  - 6.x read the section but did not use it
+  - A key that is not an `Aws::SQS::Client` option stops the process at boot with `ArgumentError`
+  - A valid `region`, `endpoint`, or credentials key wins over the AWS SDK settings
+  - Remove the section or keep only valid client options before you upgrade
+  - [#915](https://github.com/ruby-shoryuken/shoryuken/pull/915)
+
 - Removed: `Shoryuken::Shutdown` class
   - This class was unused since the Celluloid removal in 2016
   - Originally used to raise on worker threads during hard shutdown
