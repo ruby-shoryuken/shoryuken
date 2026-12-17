@@ -240,4 +240,46 @@ RSpec.describe Shoryuken::Logging do
       expect(logger).to be_a(Logger)
     end
   end
+
+  describe 'consistency with Shoryuken.logger' do
+    let(:custom_logger) { Logger.new(StringIO.new) }
+    let(:other_logger) { Logger.new(StringIO.new) }
+
+    before do
+      @default_logger = Shoryuken.logger
+    end
+
+    after do
+      Shoryuken.logger = @default_logger
+    end
+
+    it 'returns a logger set with .logger= after Shoryuken.logger was read' do
+      Shoryuken.logger
+      described_class.logger = custom_logger
+      expect(Shoryuken.logger).to be(custom_logger)
+    end
+
+    it 'applies Shoryuken.logger= through .logger' do
+      Shoryuken.logger = custom_logger
+      expect(described_class.logger).to be(custom_logger)
+    end
+
+    it 'applies the logger set last when both setters are used' do
+      Shoryuken.logger = other_logger
+      described_class.logger = custom_logger
+      expect(Shoryuken.logger).to be(custom_logger)
+      expect(described_class.logger).to be(custom_logger)
+
+      described_class.logger = other_logger
+      Shoryuken.logger = custom_logger
+      expect(Shoryuken.logger).to be(custom_logger)
+      expect(described_class.logger).to be(custom_logger)
+    end
+
+    it 'sets a null logger with Shoryuken.logger = nil' do
+      expect(Logger).to receive(:new).with('/dev/null').and_call_original
+      Shoryuken.logger = nil
+      expect(Shoryuken.logger).to be_a(Logger)
+    end
+  end
 end
