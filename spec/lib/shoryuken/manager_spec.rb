@@ -15,6 +15,11 @@ RSpec.describe Shoryuken::Manager do
   let(:executor) { Concurrent::ImmediateExecutor.new }
   let(:client) { double(Aws::SQS::Client, change_message_visibility_batch: double(failed: [])) }
 
+  # Helper to create proper SQS message doubles
+  def sqs_message(id: SecureRandom.uuid, body: 'test')
+    double(Shoryuken::Message, message_id: id, body: body, receipt_handle: SecureRandom.uuid)
+  end
+
   subject { Shoryuken::Manager.new('default', fetcher, polling_strategy, concurrency, executor) }
 
   before do
@@ -119,7 +124,7 @@ RSpec.describe Shoryuken::Manager do
     end
 
     specify do
-      message  = ['test1']
+      message = sqs_message(id: 'msg-123')
       messages = [message]
       q = Shoryuken::Polling::QueueConfiguration.new(queue, {})
 
@@ -158,7 +163,7 @@ RSpec.describe Shoryuken::Manager do
 
     context 'when batch' do
       specify do
-        messages = %w[test1 test2 test3]
+        messages = [sqs_message(id: 'msg-1'), sqs_message(id: 'msg-2'), sqs_message(id: 'msg-3')]
         q = Shoryuken::Polling::QueueConfiguration.new(queue, {})
 
         expect(fetcher).to receive(:fetch).with(q, described_class::BATCH_LIMIT).and_return(messages)
