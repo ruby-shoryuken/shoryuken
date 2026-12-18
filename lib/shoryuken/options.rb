@@ -58,8 +58,7 @@ module Shoryuken
 
     # @return [Hash] the default options for workers
     # @return [Aws::SQS::Client] the SQS client instance
-    # @return [Logger] the logger instance
-    attr_writer :default_worker_options, :sqs_client, :logger
+    attr_writer :default_worker_options, :sqs_client
 
     # @return [Hash] options passed to SQS receive_message calls
     attr_reader :sqs_client_receive_message_opts
@@ -260,9 +259,20 @@ module Shoryuken
 
     # Returns the logger instance
     #
+    # Reads {Shoryuken::Logging.logger} on every call: a logger set with {Shoryuken::Logging.logger=} after this
+    # was read takes effect too
+    #
     # @return [Logger] the logger
     def logger
-      @logger ||= Shoryuken::Logging.logger
+      Shoryuken::Logging.logger
+    end
+
+    # Sets the logger instance
+    #
+    # @param logger [Logger, nil] the logger to use, or nil for a null logger
+    # @return [Logger] the logger instance
+    def logger=(logger)
+      Shoryuken::Logging.logger = logger
     end
 
     # Returns the thread priority setting

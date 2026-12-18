@@ -1099,6 +1099,34 @@ RSpec.describe Shoryuken::EnvironmentLoader do
         expect(Shoryuken.options[:queues]).to eq(cli_queues)
       end
     end
+
+    context 'when given a logfile' do
+      let(:logfile) { Tempfile.new(['shoryuken', '.log']) }
+
+      before do
+        @default_logger = Shoryuken.logger
+      end
+
+      after do
+        Shoryuken.logger = @default_logger
+        logfile.close!
+      end
+
+      it 'points the logger at the logfile when the logger was read before' do
+        # A Rails initializer that logs reads the logger before the logfile is opened
+        Shoryuken.logger
+        Shoryuken::EnvironmentLoader.setup_options(logfile: logfile.path)
+        Shoryuken.logger.info('to the logfile')
+        expect(File.read(logfile.path)).to include('to the logfile')
+      end
+
+      it 'points the logger at the logfile when a logger was set before' do
+        Shoryuken.logger = Logger.new(StringIO.new)
+        Shoryuken::EnvironmentLoader.setup_options(logfile: logfile.path)
+        Shoryuken.logger.info('to the logfile')
+        expect(File.read(logfile.path)).to include('to the logfile')
+      end
+    end
   end
 
   describe '.read_config_file' do

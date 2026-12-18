@@ -10,6 +10,13 @@
   - A custom `launcher_executor` signals a rejected `post` with `Shoryuken::Errors::RejectedExecutionError`;
     `Concurrent::RejectedExecutionError` still counts when concurrent-ruby is loaded
   - `shoryuken start` no longer sends concurrent-ruby's log (`Concurrent.global_logger`) to the Shoryuken logger
+- Fix: `Shoryuken::Logging.logger=` set after `Shoryuken.logger` was read now takes effect
+  - `shoryuken -v` reads `Shoryuken.logger` to set the log level before `-r` files load; a logger set in a `-r`
+    file was ignored and the server kept logging to stdout
+  - Both setters now apply in any order, the last one set wins
+  - `shoryuken -L` now always points the log at the file: 7.0 kept the old logger when `Shoryuken.logger` had been
+    read or set before the logfile was opened, so `-L` was ignored or lost to a logger set in a Rails
+    initializer; `-L` now applies as the last writer, as in 6.2.1
 
 - Breaking: `shoryuken check` and `shoryuken start` fail for a key of `Shoryuken.default_worker_options` that is not
   a String
@@ -201,7 +208,7 @@
   - The global name is checked only with top-level `queues`: only the default group uses it
   - `Shoryuken::Errors::InvalidPollingStrategyError` is now a subclass of `Shoryuken::Errors::InvalidConfigurationError`
 
-- Change: `shoryuken start` prints an invalid option (`Shoryuken::Errors::InvalidConfigurationError` or a subclass) to
+- Fix: `shoryuken start` prints an invalid option (`Shoryuken::Errors::InvalidConfigurationError` or a subclass) to
   stderr as `[FAIL] <message> (<error class>)`, one line per invalid option, and exits 1, without a backtrace
 
 - Breaking: ActiveJob `set(wait:)` and `set(wait_until:)` round a delay up to whole seconds, as a raw worker
@@ -259,11 +266,11 @@
     `Shoryuken::Errors::InvalidDelayError` and a delay on a FIFO queue raises
     `Shoryuken::Errors::FifoDelayNotSupportedError`, both before any job is sent
 
-- Change: `ShoryukenAdapter` and `ShoryukenConcurrentSendAdapter` inherit from
+- Fix: `ShoryukenAdapter` and `ShoryukenConcurrentSendAdapter` inherit from
   `ActiveJob::QueueAdapters::AbstractAdapter` also when Active Job is used without Rails
   - They inherited from `Object` there
 
-- Change: A raw worker `perform_at`/`perform_in` sends a time in the past or a negative interval with a delay of 0
+- Breaking: A raw worker `perform_at`/`perform_in` sends a time in the past or a negative interval with a delay of 0
   and raises `Shoryuken::Errors::FifoDelayNotSupportedError` for a delay on a FIFO queue, as the ActiveJob adapter does
   - Both cases raised `Aws::SQS::Errors::InvalidParameterValue` from SQS
   - The FIFO check runs before the send; code that rescues `Aws::SQS::Errors::InvalidParameterValue` for it must
@@ -707,6 +714,13 @@
     `active_job/queue_adapters/shoryuken_concurrent_send_adapter`
   - `shoryuken/extensions/active_job_extensions` is now `active_job/extensions`
   - [#902](https://github.com/ruby-shoryuken/shoryuken/pull/902)
+
+- Breaking: `shoryuken start` with `-C` passes the `aws` section of that file to `Aws::SQS::Client.new` when `Shoryuken.sqs_client` is not set
+  - 6.x read the section but did not use it
+  - A key that is not an `Aws::SQS::Client` option stops the process at boot with `ArgumentError`
+  - A valid `region`, `endpoint`, or credentials key wins over the AWS SDK settings
+  - Remove the section or keep only valid client options before you upgrade
+  - [#915](https://github.com/ruby-shoryuken/shoryuken/pull/915)
 
 - Removed: `Shoryuken::Shutdown` class
   - This class was unused since the Celluloid removal in 2016
