@@ -21,19 +21,19 @@ MESSAGES = REJECTED_POSTS + 2
 
 # Accepts the dispatch loop's posts and rejects only the first REJECTED_POSTS
 # worker posts (those come from Manager#assign), then accepts them all.
-rejecting_executor_class = Class.new(Concurrent::CachedThreadPool) do
+rejecting_executor_class = Class.new(Shoryuken::Helpers::ThreadPool) do
   def post(*args, &block)
     if DT[:rejected].size < REJECTED_POSTS &&
        caller_locations.any? { |l| l.base_label == 'assign' && l.path.end_with?('shoryuken/manager.rb') }
       DT[:rejected] << true
-      raise Concurrent::RejectedExecutionError
+      raise Shoryuken::Errors::RejectedExecutionError
     end
 
     super
   end
 end
 
-executor = rejecting_executor_class.new(auto_terminate: true)
+executor = rejecting_executor_class.new
 Shoryuken.define_singleton_method(:launcher_executor) { executor }
 
 queue_name = DT.queue

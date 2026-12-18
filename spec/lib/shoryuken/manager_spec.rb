@@ -12,7 +12,14 @@ RSpec.describe Shoryuken::Manager do
   let(:polling_strategy) { Shoryuken::Polling::WeightedRoundRobin.new(queues) }
   let(:fetcher) { double Shoryuken::Fetcher }
   let(:concurrency) { 1 }
-  let(:executor) { Concurrent::ImmediateExecutor.new }
+  let(:executor) do
+    double('executor', running?: true).tap do |immediate_executor|
+      allow(immediate_executor).to receive(:post) do |&block|
+        block.call
+        true
+      end
+    end
+  end
   let(:client) { double(Aws::SQS::Client, change_message_visibility_batch: double(failed: [])) }
 
   subject { Shoryuken::Manager.new('default', fetcher, polling_strategy, concurrency, executor) }
@@ -73,7 +80,7 @@ RSpec.describe Shoryuken::Manager do
     context 'when the executor rejects the dispatch post' do
       let(:executor) do
         double('executor', running?: true).tap do |rejecting_executor|
-          allow(rejecting_executor).to receive(:post).and_raise(Concurrent::RejectedExecutionError)
+          allow(rejecting_executor).to receive(:post).and_raise(Shoryuken::Errors::RejectedExecutionError)
         end
       end
 
@@ -255,7 +262,7 @@ RSpec.describe Shoryuken::Manager do
           posts = 0
           allow(rejecting_executor).to receive(:post) do |&block|
             posts += 1
-            raise Concurrent::RejectedExecutionError if [2, 4].include?(posts)
+            raise Shoryuken::Errors::RejectedExecutionError if [2, 4].include?(posts)
 
             block.call
           end
@@ -273,6 +280,34 @@ RSpec.describe Shoryuken::Manager do
       end
     end
 
+    context 'when the executor rejects a worker post with concurrent-ruby\'s error' do
+      let(:concurrent_rejection) { Class.new(StandardError) }
+      # Runs the dispatch, rejects the post of the first message
+      let(:executor) do
+        double('executor', running?: true).tap do |rejecting_executor|
+          posts = 0
+          allow(rejecting_executor).to receive(:post) do |&block|
+            posts += 1
+            raise concurrent_rejection if posts == 2
+
+            block.call
+          end
+        end
+      end
+
+      before { stub_const('Concurrent::RejectedExecutionError', concurrent_rejection) }
+
+      it 'releases the rejected message and keeps the manager running' do
+        allow(subject).to receive(:running?).and_return(true, true, true, true, true, false)
+
+        subject.start
+
+        expect(released_receipt_handles).to eq(%w[m1])
+        expect(subject.busy).to eq(0)
+        expect(subject.failed?).to be(false)
+      end
+    end
+
     context 'when a worker post raises an unexpected error' do
       # Runs the dispatch, rejects the posts of the first two messages, raises for the third
       let(:executor) do
@@ -280,7 +315,7 @@ RSpec.describe Shoryuken::Manager do
           posts = 0
           allow(failing_executor).to receive(:post) do |&block|
             posts += 1
-            raise Concurrent::RejectedExecutionError if [2, 3].include?(posts)
+            raise Shoryuken::Errors::RejectedExecutionError if [2, 3].include?(posts)
             raise ThreadError, "can't create Thread" if posts == 4
 
             block.call
@@ -580,7 +615,7 @@ RSpec.describe Shoryuken::Manager do
       # exactly the shutdown race / saturated bounded launcher_executor case
       let(:executor) do
         double('executor', running?: true).tap do |rejecting_executor|
-          allow(rejecting_executor).to receive(:post).and_raise(Concurrent::RejectedExecutionError)
+          allow(rejecting_executor).to receive(:post).and_raise(Shoryuken::Errors::RejectedExecutionError)
         end
       end
 
@@ -660,7 +695,7 @@ RSpec.describe Shoryuken::Manager do
           posts = 0
           allow(rejecting_executor).to receive(:post) do |&block|
             posts += 1
-            raise Concurrent::RejectedExecutionError if posts == 2
+            raise Shoryuken::Errors::RejectedExecutionError if posts == 2
 
             block.call
           end
