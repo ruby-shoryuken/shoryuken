@@ -2,12 +2,14 @@
 
 module Shoryuken
   module Helpers
-    # A thread pool that grows on demand and reuses idle threads, removing a thread once it has been idle for
-    # {IDLE_TIMEOUT} seconds. Replaces Concurrent::CachedThreadPool without external dependencies, and meets the
-    # executor contract described in {Shoryuken::Options#launcher_executor}.
+    # A thread pool that grows on demand and reuses idle threads, removing a thread once it has been idle for 60 seconds.
+    # Replaces Concurrent::CachedThreadPool without external dependencies, and meets the executor contract described in
+    # {Shoryuken::Options#launcher_executor}.
     class ThreadPool
       # Seconds an idle thread waits for a new block before it exits
       IDLE_TIMEOUT = 60
+
+      private_constant :IDLE_TIMEOUT
 
       # Initializes a new ThreadPool with no threads
       def initialize
