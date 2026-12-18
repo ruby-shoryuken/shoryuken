@@ -10,6 +10,7 @@
   - A custom `launcher_executor` signals a rejected `post` with `Shoryuken::Errors::RejectedExecutionError`;
     `Concurrent::RejectedExecutionError` still counts when concurrent-ruby is loaded
   - `shoryuken start` no longer sends concurrent-ruby's log (`Concurrent.global_logger`) to the Shoryuken logger
+
 - Fix: `Shoryuken::Logging.logger=` set after `Shoryuken.logger` was read now takes effect
   - `shoryuken -v` reads `Shoryuken.logger` to set the log level before `-r` files load; a logger set in a `-r`
     file was ignored and the server kept logging to stdout
