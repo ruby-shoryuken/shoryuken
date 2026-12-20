@@ -25,7 +25,7 @@ RSpec.describe Shoryuken::Runner do
     end
 
     it 'daemonizes with --daemon --logfile' do
-      expect(Process).to receive(:daemon)
+      expect(Process).to receive(:daemon).with(true, true)
       cli.run(daemon: true, logfile: '/dev/null')
     end
 
@@ -215,14 +215,6 @@ RSpec.describe Shoryuken::Runner do
         expect(launcher).to have_received(:stop!)
         expect(cli).to have_received(:exit).with(0)
       end
-    end
-  end
-
-  describe '#daemonize' do
-    it 'calls Process.daemon' do
-      args = { daemon: true, logfile: '/dev/null' }
-      expect(Process).to receive(:daemon).with(true, true)
-      cli.send(:daemonize, args)
     end
   end
 end
