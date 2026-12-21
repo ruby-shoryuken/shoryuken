@@ -39,7 +39,9 @@ def write_current_attributes_app(dir, queue)
   File.write(File.join(dir, 'config', 'initializers', 'shoryuken.rb'), <<~RUBY)
     $stdout.sync = true
 
-    Rails.application.config.active_job.queue_adapter = :shoryuken
+    # Loading ActiveJob::Base here makes the Active Job railtie register its execute wrap before persist appends its
+    # restore callback, so the callback runs inside the wrap
+    ActiveJob::Base.queue_adapter = :shoryuken
     Shoryuken::ActiveJob::CurrentAttributes.persist('Current')
     Shoryuken.enable_reloading = ENV.key?('SHORYUKEN_RELOAD')
   RUBY
