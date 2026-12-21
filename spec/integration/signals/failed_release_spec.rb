@@ -15,8 +15,8 @@ def write_worker(dir, queue, release_failure)
 
       shoryuken_options queue: '#{queue}', auto_delete: true
 
-      def perform(_sqs_msg, _body)
-        File.write(File.join('#{dir}', 'started'), '')
+      def perform(sqs_msg, _body)
+        File.write(File.join('#{dir}', sqs_msg.message_id), sqs_msg.receipt_handle)
         sleep 60
       end
     end
@@ -28,6 +28,7 @@ setup_sqs
 
 # --- the whole change_message_visibility_batch request fails ---
 with_queue_and_dir(attributes: { 'VisibilityTimeout' => '5' }) do |queue, dir|
+  sent = Shoryuken::Client.queues(queue).send_message(message_body: 'stuck')
   boot_file = write_worker(dir, queue, <<~RUBY)
     module FailingVisibilityBatch
       def change_message_visibility_batch(*)
@@ -37,17 +38,16 @@ with_queue_and_dir(attributes: { 'VisibilityTimeout' => '5' }) do |queue, dir|
 
     Aws::SQS::Client.prepend(FailingVisibilityBatch)
   RUBY
-  Shoryuken::Client.queues(queue).send_message(message_body: 'stuck')
 
   status, output = run_shoryuken_until('-q', queue, '-t', '1', '-r', boot_file, signal: 'TERM') do
-    File.exist?(File.join(dir, 'started'))
+    File.exist?(File.join(dir, sent.message_id))
   end
 
   assert(status.success?, "the process must exit with status 0, got #{status.inspect}: #{output}")
   assert_includes(output, 'Killing 1 busy worker', "the worker must be killed at the shutdown timeout: #{output}")
   assert_includes(
     output,
-    "Failed to release 1 messages of #{queue_url(queue)}: release request failed",
+    "ERROR: Failed to release 1 messages of #{queue_url(queue)}: release request failed",
     "the failed release request must be logged as an error: #{output}"
   )
 
@@ -64,37 +64,60 @@ with_queue_and_dir(attributes: { 'VisibilityTimeout' => '5' }) do |queue, dir|
   )
 end
 
-# --- one entry of the batch fails with a code that is not a not-in-flight code ---
+# --- two entries of a three-entry batch fail with a code that is not a not-in-flight code ---
 with_queue_and_dir(attributes: { 'VisibilityTimeout' => '5' }) do |queue, dir|
+  sent_ids = Array.new(3) { |i| Shoryuken::Client.queues(queue).send_message(message_body: "stuck-#{i}").message_id }
   boot_file = write_worker(dir, queue, <<~RUBY)
-    module FailingReleaseEntry
+    module PartialFailingReleaseEntry
       def change_message_visibility_batch(params)
-        failed = params[:entries].map do |entry|
+        released, failing = params[:entries].partition { |entry| entry[:id] == '0' }
+        result = super(params.merge(entries: released))
+        File.open(File.join('#{dir}', 'failed_handles'), 'a') do |file|
+          failing.each { |entry| file.puts(entry[:receipt_handle]) }
+        end
+
+        failed = failing.map do |entry|
           Aws::SQS::Types::BatchResultErrorEntry.new(
             id: entry[:id], sender_fault: false, code: 'InternalError', message: 'release entry failed'
           )
         end
 
-        Aws::SQS::Types::ChangeMessageVisibilityBatchResult.new(successful: [], failed: failed)
+        Aws::SQS::Types::ChangeMessageVisibilityBatchResult.new(successful: result.successful, failed: failed)
       end
     end
 
-    Aws::SQS::Client.prepend(FailingReleaseEntry)
+    Aws::SQS::Client.prepend(PartialFailingReleaseEntry)
   RUBY
-  sent = Shoryuken::Client.queues(queue).send_message(message_body: 'stuck')
 
-  status, output = run_shoryuken_until('-q', queue, '-t', '1', '-r', boot_file, signal: 'TERM') do
-    File.exist?(File.join(dir, 'started'))
+  status, output = run_shoryuken_until('-q', queue, '-c', '3', '-t', '1', '-r', boot_file, signal: 'TERM') do
+    sent_ids.all? { |id| File.exist?(File.join(dir, id)) }
   end
 
-  assert(
-    status.success?,
-    "the stop must go on after a failed release entry, got #{status.inspect}: #{output}"
+  assert(status.success?, "the stop must go on after failed release entries, got #{status.inspect}: #{output}")
+  assert_includes(output, 'Killing 3 busy workers', "the workers must be killed at the shutdown timeout: #{output}")
+
+  failed_handles = File.readlines(File.join(dir, 'failed_handles'), chomp: true)
+  assert_equal(2, failed_handles.size, "two entries must have failed: #{output}")
+  ids_by_handle = sent_ids.to_h { |id| [File.read(File.join(dir, id)), id] }
+  failed_ids = failed_handles.map { |handle| ids_by_handle.fetch(handle) }
+  released_ids = sent_ids - failed_ids
+  assert_equal(1, released_ids.size, "one entry must have been released: #{output}")
+
+  failed_ids.each do |id|
+    assert_includes(
+      output,
+      "ERROR: Failed to release message #{id}: InternalError: release entry failed",
+      "the failed release entry for #{id} must be logged as an error: #{output}"
+    )
+  end
+  refute(
+    output.include?("Failed to release message #{released_ids.first}"),
+    "the released message #{released_ids.first} must not appear in a release error: #{output}"
   )
-  assert_includes(output, 'Killing 1 busy worker', "the worker must be killed at the shutdown timeout: #{output}")
-  assert_includes(
-    output,
-    "Failed to release message #{sent.message_id}: InternalError: release entry failed",
-    "the failed release entry must be logged as an error: #{output}"
+
+  assert_equal(
+    { visible: 1, in_flight: 2 },
+    queue_counts(queue),
+    "the released message must be visible and the two failed ones must stay in flight: #{output}"
   )
 end
