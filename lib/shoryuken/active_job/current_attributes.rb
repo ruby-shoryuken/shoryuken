@@ -13,7 +13,7 @@ module Shoryuken
     # automatically flows from the code that enqueues a job to the job's execution.
     #
     # Based on Sidekiq's approach to persisting current attributes, with two deliberate differences. The restore runs in
-    # an Active Job +execute+ callback, not before it: in a Rails app Active Job wraps every execute in the Rails
+    # an Active Job `execute` callback, not before it: in a Rails app Active Job wraps every execute in the Rails
     # executor, which clears CurrentAttributes when it starts, so anything restored earlier is gone by the time the job
     # runs. And the loader resets every registered class after each job itself - Sidekiq leaves that to the executor,
     # which plain Active Job without Rails does not have - see the note on {Loading#perform}.
@@ -28,7 +28,7 @@ module Shoryuken
     # @see https://api.rubyonrails.org/classes/ActiveSupport/CurrentAttributes.html
     # @see https://github.com/sidekiq/sidekiq/blob/main/lib/sidekiq/middleware/current_attributes.rb
     module CurrentAttributes
-      # Fiber-local key handing the job data from {Loading#perform} to the +execute+ restore callback: the block that
+      # Fiber-local key handing the job data from {Loading#perform} to the `execute` restore callback: the block that
       # ActiveJob::Callbacks.run_callbacks(:execute) yields receives no job data.
       JOB_DATA_KEY = :shoryuken_current_attributes_job_data
       private_constant :JOB_DATA_KEY
@@ -113,7 +113,7 @@ module Shoryuken
           end
         end
 
-        # Registers the Active Job +execute+ callback that restores the attributes a job carries. Appended, never
+        # Registers the Active Job `execute` callback that restores the attributes a job carries. Appended, never
         # prepended: the Active Job railtie prepends its Rails executor wrap and the restore must run inside it.
         #
         # @return [void]
@@ -192,10 +192,10 @@ module Shoryuken
         end
       end
 
-      # Module prepended to JobWrapper to hand the job data to the +execute+ callback that restores CurrentAttributes
+      # Module prepended to JobWrapper to hand the job data to the `execute` callback that restores CurrentAttributes
       # and to reset them after the job.
       module Loading
-        # Performs the job with the attributes restored by the Active Job +execute+ callback
+        # Performs the job with the attributes restored by the Active Job `execute` callback
         #
         # @param sqs_msg [Shoryuken::Message] the SQS message
         # @param hash [Hash] the deserialized job data
@@ -204,7 +204,7 @@ module Shoryuken
           Thread.current[JOB_DATA_KEY] = hash
           super
         ensure
-          # The callback may never run: another +execute+ callback can raise or halt before it.
+          # The callback may never run: another `execute` callback can raise or halt before it.
           Thread.current[JOB_DATA_KEY] = nil
           # Reset every registered CurrentAttributes class after the job - not
           # only the ones whose key was in this message.
