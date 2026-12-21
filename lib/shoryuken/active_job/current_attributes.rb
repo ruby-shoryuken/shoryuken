@@ -134,7 +134,9 @@ module Shoryuken
           end
         end
 
-        # @return [Boolean] whether the `execute` callback was registered and performs the restore
+        # Whether the `execute` callback was registered and performs the restore.
+        #
+        # @return [Boolean]
         def restore_in_callback?
           @restore_in_callback
         end
