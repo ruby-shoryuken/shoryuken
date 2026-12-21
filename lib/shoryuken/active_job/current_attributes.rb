@@ -88,6 +88,9 @@ module Shoryuken
         #   Shoryuken::ActiveJob::CurrentAttributes.persist(Current, RequestContext)
         def persist(*klasses)
           @cattrs ||= {}
+          # False default: without the Active Job railtie no callback is registered and the predicate must still
+          # answer a Boolean, not nil.
+          @restore_in_callback ||= false
 
           klasses.flatten.each do |klass|
             # Key off the running registry size, not the per-call index, so that

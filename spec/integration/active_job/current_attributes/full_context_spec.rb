@@ -21,6 +21,9 @@ end
 
 Shoryuken::ActiveJob::CurrentAttributes.persist(TestCurrent, RequestContext)
 
+# No Active Job railtie here, so no execute callback is registered, and the predicate answers false, not nil.
+assert_equal(false, Shoryuken::ActiveJob::CurrentAttributes.restore_in_callback?)
+
 class FullContextTestJob < ActiveJob::Base
   def perform
     DT[:executions] << {
