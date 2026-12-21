@@ -12,11 +12,12 @@ module Shoryuken
     # This ensures that request-scoped context (like current user, tenant, locale)
     # automatically flows from the code that enqueues a job to the job's execution.
     #
-    # Based on Sidekiq's approach to persisting current attributes, with two deliberate differences. The restore runs in
-    # an Active Job `execute` callback, not before it: in a Rails app Active Job wraps every execute in the Rails
-    # executor, which clears CurrentAttributes when it starts, so anything restored earlier is gone by the time the job
-    # runs. And the loader resets every registered class after each job itself - Sidekiq leaves that to the executor,
-    # which plain Active Job without Rails does not have - see the note on {Loading#perform}.
+    # Based on Sidekiq's approach to persisting current attributes, with two deliberate differences. In a Rails app
+    # the restore runs in an Active Job `execute` callback, not before it: Active Job wraps every execute in the Rails
+    # executor, which clears CurrentAttributes when it starts, so anything restored earlier is gone by the time the
+    # job runs. Without Rails there is no executor, so the loader restores before `execute` itself. And the loader
+    # resets every registered class after each job itself - Sidekiq leaves that to the executor, which plain Active
+    # Job without Rails does not have - see the note on {Loading#perform}.
     #
     # @example Setup in initializer
     #   require 'shoryuken/active_job/current_attributes'
@@ -32,6 +33,26 @@ module Shoryuken
       # ActiveJob::Callbacks.run_callbacks(:execute) yields receives no job data.
       JOB_DATA_KEY = :shoryuken_current_attributes_job_data
       private_constant :JOB_DATA_KEY
+
+      # Object filter for the Active Job `execute` callbacks, registered by {CurrentAttributes.persist}.
+      module RestoreCallback
+        class << self
+          # Runs the inner `execute` with the attributes the job in flight carries restored.
+          #
+          # @param _job [Object] the callback target, unused
+          # @yield the inner `execute`
+          # @return [Object] the block result
+          def around(_job)
+            # Cleared before restoring: a nested ActiveJob::Base.execute inside the job must not restore again.
+            job_data = Thread.current[JOB_DATA_KEY]
+            Thread.current[JOB_DATA_KEY] = nil
+            CurrentAttributes.restore(job_data) if job_data
+
+            yield
+          end
+        end
+      end
+      private_constant :RestoreCallback
 
       # Serializer for current attributes using ActiveJob::Arguments.
       # Supports Symbols and GlobalID objects.
@@ -89,9 +110,9 @@ module Shoryuken
           end
         end
 
-        private
-
-        # Restores the attributes carried by a job, skipping keys the class does not declare.
+        # Restores the attributes carried by a job, skipping keys the class does not declare. Called by
+        # {RestoreCallback} inside the Active Job `execute` callbacks, and by {Loading#perform} when no callback is
+        # registered.
         #
         # @param hash [Hash] the deserialized job data
         # @return [void]
@@ -113,22 +134,24 @@ module Shoryuken
           end
         end
 
+        # @return [Boolean] whether the `execute` callback was registered and performs the restore
+        def restore_in_callback?
+          @restore_in_callback
+        end
+
+        private
+
         # Registers the Active Job `execute` callback that restores the attributes a job carries. Appended, never
         # prepended: the Active Job railtie prepends its Rails executor wrap and the restore must run inside it.
         #
         # @return [void]
         def register_restore_callback
-          # The callback runs with ActiveJob::Callbacks as its self, so it calls the private method through this object.
-          restore = method(:restore)
+          # The wrap that clears the attributes exists only with the railtie, and an empty `execute` chain runs
+          # allocation-free: without it {Loading#perform} restores before `execute`, as plain Active Job needs.
+          return unless defined?(::ActiveJob::Railtie)
 
-          ::ActiveJob::Callbacks.singleton_class.set_callback(:execute, :around) do |_, inner|
-            # Cleared before restoring: a nested ActiveJob::Base.execute inside the job must not restore again.
-            job_data = Thread.current[JOB_DATA_KEY]
-            Thread.current[JOB_DATA_KEY] = nil
-            restore.call(job_data) if job_data
-
-            inner.call
-          end
+          @restore_in_callback = true
+          ::ActiveJob::Callbacks.singleton_class.set_callback(:execute, :around, RestoreCallback)
         end
       end
 
@@ -192,16 +215,21 @@ module Shoryuken
         end
       end
 
-      # Module prepended to JobWrapper to hand the job data to the `execute` callback that restores CurrentAttributes
-      # and to reset them after the job.
+      # Module prepended to JobWrapper to restore CurrentAttributes around the job: it hands the job data to the
+      # `execute` callback when one is registered, restores before `execute` otherwise, and resets them after the job.
       module Loading
-        # Performs the job with the attributes restored by the Active Job `execute` callback
+        # Performs the job with the attributes restored by the Active Job `execute` callback, or before `execute`
+        # when no callback is registered
         #
         # @param sqs_msg [Shoryuken::Message] the SQS message
         # @param hash [Hash] the deserialized job data
         # @return [void]
         def perform(sqs_msg, hash)
-          Thread.current[JOB_DATA_KEY] = hash
+          if CurrentAttributes.restore_in_callback?
+            Thread.current[JOB_DATA_KEY] = hash
+          else
+            CurrentAttributes.restore(hash)
+          end
           super
         ensure
           # The callback may never run: another `execute` callback can raise or halt before it.
