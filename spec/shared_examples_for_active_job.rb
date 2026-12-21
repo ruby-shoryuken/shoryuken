@@ -47,28 +47,45 @@ RSpec.shared_examples 'active_job_adapters' do
       before do
         sqs.stub_responses(:get_queue_attributes, attributes: { 'FifoQueue' => 'true' })
         allow(Shoryuken::Client).to receive(:queues).with(job.queue_name).and_return(real_queue)
-        Shoryuken.active_job_fifo_message_deduplication = false
       end
 
-      it 'leaves the parameters the queue sent on the job' do
-        subject.enqueue(job)
+      context 'with the default adapter deduplication' do
+        it 'leaves the adapter-generated dedup id and the queue group id on the job' do
+          subject.enqueue(job)
 
-        sent = job.sqs_send_message_parameters
-        expect(sent[:message_body]).to be_a(String)
-        expect(JSON.parse(sent[:message_body])['job_class']).to eq('TestJob')
-        expect(sent[:message_group_id]).to eq(Shoryuken::Queue::MESSAGE_GROUP_ID)
-        expect(sent[:message_deduplication_id]).to eq(Digest::SHA256.hexdigest(sent[:message_body]))
+          sent = job.sqs_send_message_parameters
+          expect(sent[:message_body]).to be_a(String)
+          body = JSON.parse(sent[:message_body])
+          expect(body['job_class']).to eq('TestJob')
+          expect(sent[:message_group_id]).to eq(Shoryuken::Queue::MESSAGE_GROUP_ID)
+          expect(sent[:message_deduplication_id])
+            .to eq(Digest::SHA256.hexdigest(JSON.dump(body.except('job_id', 'enqueued_at'))))
+        end
       end
 
-      it 'drops the generated values when the same job is enqueued again' do
-        subject.enqueue(job)
-        job.arguments = ['changed']
+      context 'with adapter deduplication disabled' do
+        before { Shoryuken.active_job_fifo_message_deduplication = false }
 
-        subject.enqueue(job)
+        it 'leaves the parameters the queue sent on the job' do
+          subject.enqueue(job)
 
-        sent = job.sqs_send_message_parameters
-        expect(sent[:message_body]).to be_a(String)
-        expect(sent[:message_deduplication_id]).to eq(Digest::SHA256.hexdigest(sent[:message_body]))
+          sent = job.sqs_send_message_parameters
+          expect(sent[:message_body]).to be_a(String)
+          expect(JSON.parse(sent[:message_body])['job_class']).to eq('TestJob')
+          expect(sent[:message_group_id]).to eq(Shoryuken::Queue::MESSAGE_GROUP_ID)
+          expect(sent[:message_deduplication_id]).to eq(Digest::SHA256.hexdigest(sent[:message_body]))
+        end
+
+        it 'drops the generated values when the same job is enqueued again' do
+          subject.enqueue(job)
+          job.arguments = ['changed']
+
+          subject.enqueue(job)
+
+          sent = job.sqs_send_message_parameters
+          expect(sent[:message_body]).to be_a(String)
+          expect(sent[:message_deduplication_id]).to eq(Digest::SHA256.hexdigest(sent[:message_body]))
+        end
       end
     end
 
