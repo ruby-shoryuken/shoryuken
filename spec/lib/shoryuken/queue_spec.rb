@@ -324,21 +324,29 @@ RSpec.describe Shoryuken::Queue do
     end
 
     it 'does not change the caller entries' do
-      entries = [{ id: '0', message_body: 'msg1' }]
+      options = { entries: [{ id: '0', message_body: 'msg1' }] }
       allow(sqs).to receive(:send_message_batch)
 
-      subject.send_messages(entries: entries)
+      subject.send_messages(options)
 
-      expect(entries).to eq([{ id: '0', message_body: 'msg1' }])
+      expect(options).to eq(entries: [{ id: '0', message_body: 'msg1' }])
     end
 
     it 'does not change the caller entries when a body is a Hash' do
-      entries = [{ id: '0', message_body: { 'a' => 1 } }]
+      options = { entries: [{ id: '0', message_body: { 'a' => 1 } }] }
       allow(sqs).to receive(:send_message_batch)
 
-      subject.send_messages(entries: entries)
+      subject.send_messages(options)
 
-      expect(entries).to eq([{ id: '0', message_body: { 'a' => 1 } }])
+      expect(options).to eq(entries: [{ id: '0', message_body: { 'a' => 1 } }])
+    end
+
+    it 'JSON-encodes a Hash body in a batch entry' do
+      expect(sqs).to receive(:send_message_batch).with(
+        hash_including(entries: [{ id: '0', message_body: '{"a":1}' }])
+      )
+
+      subject.send_messages(entries: [{ id: '0', message_body: { 'a' => 1 } }])
     end
 
     context 'when a client middleware' do
@@ -545,12 +553,23 @@ RSpec.describe Shoryuken::Queue do
       end
 
       it 'does not change the caller entries' do
-        entries = [{ id: '0', message_body: 'msg1' }]
+        options = { entries: [{ id: '0', message_body: 'msg1' }] }
         allow(sqs).to receive(:send_message_batch)
 
-        subject.send_messages(entries: entries)
+        subject.send_messages(options)
 
-        expect(entries).to eq([{ id: '0', message_body: 'msg1' }])
+        expect(options).to eq(entries: [{ id: '0', message_body: 'msg1' }])
+      end
+
+      it 'adds the FIFO attributes to Hash-form entries' do
+        expect(sqs).to receive(:send_message_batch) do |arg|
+          first_entry = arg[:entries].first
+
+          expect(first_entry[:message_group_id]).to eq described_class::MESSAGE_GROUP_ID
+          expect(first_entry[:message_deduplication_id]).to eq Digest::SHA256.hexdigest('msg1')
+        end
+
+        subject.send_messages(entries: [{ id: '0', message_body: 'msg1' }])
       end
 
       context 'and message_group_id and message_deduplication_id are absent' do

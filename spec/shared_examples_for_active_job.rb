@@ -17,6 +17,7 @@ RSpec.shared_examples 'active_job_adapters' do
 
   before do
     allow(Shoryuken::Client).to receive(:queues).with(job.queue_name).and_return(queue)
+    allow(queue).to receive(:send_message_parameters) { |params| params }
   end
 
   describe '#enqueue' do
@@ -37,6 +38,38 @@ RSpec.shared_examples 'active_job_adapters' do
         expect(options).to be(job.sqs_send_message_parameters)
       end
       subject.enqueue(job)
+    end
+
+    context 'with a real FIFO queue' do
+      let(:sqs) { Aws::SQS::Client.new(stub_responses: true, credentials: Aws::Credentials.new('id', 'secret')) }
+      let(:real_queue) { Shoryuken::Queue.new(sqs, 'https://sqs.us-east-1.amazonaws.com/0123456789/fifo.fifo') }
+
+      before do
+        sqs.stub_responses(:get_queue_attributes, attributes: { 'FifoQueue' => 'true' })
+        allow(Shoryuken::Client).to receive(:queues).with(job.queue_name).and_return(real_queue)
+        Shoryuken.active_job_fifo_message_deduplication = false
+      end
+
+      it 'leaves the parameters the queue sent on the job' do
+        subject.enqueue(job)
+
+        sent = job.sqs_send_message_parameters
+        expect(sent[:message_body]).to be_a(String)
+        expect(JSON.parse(sent[:message_body])['job_class']).to eq('TestJob')
+        expect(sent[:message_group_id]).to eq(Shoryuken::Queue::MESSAGE_GROUP_ID)
+        expect(sent[:message_deduplication_id]).to eq(Digest::SHA256.hexdigest(sent[:message_body]))
+      end
+
+      it 'drops the generated values when the same job is enqueued again' do
+        subject.enqueue(job)
+        job.arguments = ['changed']
+
+        subject.enqueue(job)
+
+        sent = job.sqs_send_message_parameters
+        expect(sent[:message_body]).to be_a(String)
+        expect(sent[:message_deduplication_id]).to eq(Digest::SHA256.hexdigest(sent[:message_body]))
+      end
     end
 
     context 'when fifo' do

@@ -158,6 +158,9 @@ module IntegrationsHelper
 
       queue_mock = Object.new
       queue_mock.define_singleton_method(:fifo?) { false }
+      # The adapter asks the queue for the parameters it will send (Queue#send_message_parameters);
+      # this mock sends exactly what it is given, so it passes them through.
+      queue_mock.define_singleton_method(:send_message_parameters) { |params| params }
       queue_mock.define_singleton_method(:send_message) do |params|
         capture.jobs << {
           queue: params[:queue_name] || :default,

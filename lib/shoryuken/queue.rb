@@ -127,6 +127,19 @@ module Shoryuken
       end
     end
 
+    # Returns the parameters {#send_message} will send for these options: the JSON-encoded body and the FIFO
+    # attributes it generates, without modifying the options Hash
+    #
+    # The ActiveJob adapter uses this to leave the sent parameters on the job, its shipped
+    # sqs_send_message_parameters contract, now that {#send_message} no longer writes them into the caller's Hash.
+    #
+    # @param options [Hash, String] message options or body string
+    # @option options [String, Hash] :message_body the message body
+    # @return [Hash] the parameters {#send_message} sends
+    def send_message_parameters(options)
+      sanitize_message(options)
+    end
+
     # Sends multiple messages to the queue in batch
     #
     # The client middleware runs for each entry on its own, before the batch request. An entry whose middleware does not
