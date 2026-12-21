@@ -381,13 +381,13 @@ module Shoryuken
     def sanitize_messages(options)
       if options.is_a?(Array)
         entries = options.map.with_index do |m, index|
-          { id: index.to_s }.merge(m.is_a?(Hash) ? m : { message_body: m })
+          sanitize_message!({ id: index.to_s }.merge(m.is_a?(Hash) ? m : { message_body: m }))
         end
 
-        options = { entries: entries }
+        { entries: entries }
+      else
+        options.merge(entries: options[:entries].map { |entry| sanitize_message(entry) })
       end
-
-      options.merge(entries: options[:entries].map { |entry| sanitize_message(entry) })
     end
 
     # Adds FIFO attributes to message options if needed
@@ -414,19 +414,31 @@ module Shoryuken
 
     # Sanitizes a single message, converting body to JSON if needed
     #
-    # Works on a copy: callers may reuse the Hash across sends, and writing the FIFO attributes or the JSON-encoded
-    # body into theirs would make a later send reuse the first message's dedup id, so SQS drops it as a duplicate.
+    # Works on a copy when it writes: callers may reuse the Hash across sends, and writing the FIFO attributes or
+    # the JSON-encoded body into theirs would make a later send reuse the first message's dedup id, so SQS drops
+    # it as a duplicate. When nothing is written the caller's Hash is returned unchanged.
     #
     # @param options [Hash, String] message options or body string
     # @option options [String, Hash] :message_body the message body
     # @return [Hash] the sanitized message options
     def sanitize_message(options)
-      options = { message_body: options } if options.is_a?(String)
-      options = options.dup
+      return sanitize_message!({ message_body: options }) if options.is_a?(String)
 
-      if (body = options[:message_body]).is_a?(Hash)
-        options[:message_body] = JSON.dump(body)
-      end
+      # A Hash body is always rewritten and a FIFO queue may add attributes; a standard queue with a String body
+      # writes nothing, so that path can send the caller's own Hash.
+      options = options.dup if options[:message_body].is_a?(Hash) || fifo?
+
+      sanitize_message!(options)
+    end
+
+    # Sanitizes a message options Hash in place; only for Hashes the caller cannot see (built or copied here)
+    #
+    # @param options [Hash] the message options
+    # @option options [String, Hash] :message_body the message body
+    # @return [Hash] the same Hash, sanitized
+    def sanitize_message!(options)
+      body = options[:message_body]
+      options[:message_body] = JSON.dump(body) if body.is_a?(Hash)
 
       add_fifo_attributes!(options)
 

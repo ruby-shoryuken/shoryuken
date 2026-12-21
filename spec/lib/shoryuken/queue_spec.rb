@@ -241,6 +241,15 @@ RSpec.describe Shoryuken::Queue do
         subject.send_message(message_body: 'msg1')
       end
 
+      it 'adds the FIFO attributes to a String body' do
+        expect(sqs).to receive(:send_message) do |arg|
+          expect(arg[:message_group_id]).to eq described_class::MESSAGE_GROUP_ID
+          expect(arg[:message_deduplication_id]).to be
+        end
+
+        subject.send_message('msg1')
+      end
+
       it 'does not change the caller Hash' do
         options = { message_body: 'msg1' }
         allow(sqs).to receive(:send_message)
