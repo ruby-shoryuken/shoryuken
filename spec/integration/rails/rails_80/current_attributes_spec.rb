@@ -146,7 +146,6 @@ def write_current_attributes_app(dir, queue)
   RUBY
 end
 
-# Enqueues with the user set to label, runs the processor, and asserts the job saw the attribute inside the executor
 def run_restore_case(dir, queue, env, label)
   status, output = run_ruby_script_until_exit(File.join(dir, 'enqueue.rb'), label, env: env, chdir: dir)
 
@@ -161,7 +160,6 @@ def run_restore_case(dir, queue, env, label)
   assert_equal(0, queue_size(queue), "the job must be performed and deleted: #{output}")
 end
 
-# Runs a job whose execute halts, then a plain execute on the same thread, and asserts it sees no attributes
 def run_halt_case(dir, queue, env)
   status, output = run_ruby_script_until_exit(File.join(dir, 'enqueue_halt.rb'), 'enq-halt', env: env, chdir: dir)
 
