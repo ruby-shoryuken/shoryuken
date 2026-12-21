@@ -143,10 +143,6 @@ def write_current_attributes_app(dir, queue)
     require_relative 'config/environment'
 
     Current.set(user: ARGV[0]) { HaltJob.perform_later }
-    Shoryuken::Client.queues('#{queue}').send_message(
-      message_body: 'probe',
-      message_attributes: { 'shoryuken_class' => { string_value: 'ProbeWorker', data_type: 'String' } }
-    )
   RUBY
 end
 
@@ -170,9 +166,21 @@ def run_halt_case(dir, queue, env)
   status, output = run_ruby_script_until_exit(File.join(dir, 'enqueue_halt.rb'), 'enq-halt', env: env, chdir: dir)
 
   assert(status.success?, "the app must boot and enqueue, got #{status.inspect}: #{output}")
-  assert_equal(2, queue_size(queue), "both messages must be enqueued: #{output}")
+  assert_equal(1, queue_size(queue), "the job must be enqueued: #{output}")
 
-  status, output = run_shoryuken_until('-R', '-q', queue, env: env, chdir: dir) { |log, _pid| log.include?('probe user: ') }
+  # The probe goes in once the halted job is gone, so the plain execute always runs after the halted one
+  probe_sent = false
+  status, output = run_shoryuken_until('-R', '-q', queue, env: env, chdir: dir) do |log, _pid|
+    if !probe_sent && queue_size(queue).zero?
+      probe_sent = true
+      Shoryuken::Client.queues(queue).send_message(
+        message_body: 'probe',
+        message_attributes: { 'shoryuken_class' => { string_value: 'ProbeWorker', data_type: 'String' } }
+      )
+    end
+
+    log.include?('probe user: ')
+  end
 
   assert(status.success?, "shoryuken must exit cleanly, got #{status.inspect}: #{output}")
   refute(output.include?('halt performed'), "the halting callback must stop the job: #{output}")
