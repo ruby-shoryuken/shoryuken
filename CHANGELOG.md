@@ -5,8 +5,7 @@
   - On a FIFO queue the generated `message_deduplication_id` was written into the caller's Hash, so reusing that Hash
     with a new body kept the first message's dedup id and SQS silently dropped the next message
   - A frozen options Hash no longer raises `FrozenError`
-  - The copies are made only when something is written, so a String body and options that need nothing cost nothing;
-    adds `Shoryuken::Queue#send_message_parameters`, which returns the parameters `#send_message` sends, so the
+  - Adds `Shoryuken::Queue#send_message_parameters`, which returns the parameters `#send_message` sends, so the
     ActiveJob adapter keeps leaving them on the job
 
 - Fix: `Shoryuken::Logging.logger=` set after `Shoryuken.logger` was read now takes effect

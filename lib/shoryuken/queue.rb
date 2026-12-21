@@ -386,7 +386,7 @@ module Shoryuken
 
     # Sanitizes a batch of messages, converting to proper format
     #
-    # Works on copies: neither the options Hash nor its entries are modified.
+    # Works on copies when it writes: neither the options Hash nor its entries are modified.
     #
     # @param options [Hash, Array] batch options or array of messages
     # @option options [Array<Hash>] :entries message entries
