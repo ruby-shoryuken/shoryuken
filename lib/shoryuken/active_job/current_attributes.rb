@@ -2,6 +2,7 @@
 
 require 'active_support/current_attributes'
 require 'active_job'
+require 'active_job/callbacks'
 
 module Shoryuken
   # ActiveJob integration module for Shoryuken
@@ -11,10 +12,11 @@ module Shoryuken
     # This ensures that request-scoped context (like current user, tenant, locale)
     # automatically flows from the code that enqueues a job to the job's execution.
     #
-    # Based on Sidekiq's approach to persisting current attributes, with one deliberate difference in cleanup: Sidekiq only
-    # touches the classes carried by a job and leaves the general reset to the Rails executor it runs jobs inside. Shoryuken
-    # does not run jobs inside that executor by default, so the loader resets every registered class after each job itself -
-    # see the note on {Loading#perform}.
+    # Based on Sidekiq's approach to persisting current attributes, with two deliberate differences. The restore runs in
+    # an Active Job +execute+ callback, not before it: in a Rails app Active Job wraps every execute in the Rails
+    # executor, which clears CurrentAttributes when it starts, so anything restored earlier is gone by the time the job
+    # runs. And the loader resets every registered class after each job itself - Sidekiq leaves that to the executor,
+    # which plain Active Job without Rails does not have - see the note on {Loading#perform}.
     #
     # @example Setup in initializer
     #   require 'shoryuken/active_job/current_attributes'
@@ -26,6 +28,11 @@ module Shoryuken
     # @see https://api.rubyonrails.org/classes/ActiveSupport/CurrentAttributes.html
     # @see https://github.com/sidekiq/sidekiq/blob/main/lib/sidekiq/middleware/current_attributes.rb
     module CurrentAttributes
+      # Fiber-local key handing the job data from {Loading#perform} to the +execute+ restore callback: the block that
+      # ActiveJob::Callbacks.run_callbacks(:execute) yields receives no job data.
+      JOB_DATA_KEY = :shoryuken_current_attributes_job_data
+      private_constant :JOB_DATA_KEY
+
       # Serializer for current attributes using ActiveJob::Arguments.
       # Supports Symbols and GlobalID objects.
       module Serializer
@@ -78,6 +85,49 @@ module Shoryuken
           # Prepend the loading module to JobWrapper for deserialization
           unless Shoryuken::ActiveJob::JobWrapper.ancestors.include?(Loading)
             Shoryuken::ActiveJob::JobWrapper.prepend(Loading)
+            register_restore_callback
+          end
+        end
+
+        private
+
+        # Restores the attributes carried by a job, skipping keys the class does not declare.
+        #
+        # @param hash [Hash] the deserialized job data
+        # @return [void]
+        def restore(hash)
+          cattrs&.each do |key, klass_name|
+            next unless hash.key?(key)
+
+            klass = klass_name.constantize
+
+            begin
+              # Only declared attributes: other class-level writers (e.g. defaults=) would change the class itself.
+              # Keys of attributes removed between enqueue and execute are skipped too.
+              declared = Serializer.deserialize(hash[key]).select { |attr_name, _| klass.defaults.key?(attr_name.to_sym) }
+              declared.each { |attr_name, value| klass.public_send(:"#{attr_name}=", value) }
+            rescue => e
+              # Log but don't fail if attributes can't be restored
+              Shoryuken.logger.warn("Failed to restore CurrentAttributes #{klass_name}: #{e.message}")
+            end
+          end
+        end
+
+        # Registers the Active Job +execute+ callback that restores the attributes a job carries. Appended, never
+        # prepended: the Active Job railtie prepends its Rails executor wrap and the restore must run inside it.
+        #
+        # @return [void]
+        def register_restore_callback
+          # The callback runs with ActiveJob::Callbacks as its self, so it calls the private method through this object.
+          restore = method(:restore)
+
+          ::ActiveJob::Callbacks.singleton_class.set_callback(:execute, :around) do |_, inner|
+            # Cleared before restoring: a nested ActiveJob::Base.execute inside the job must not restore again.
+            job_data = Thread.current[JOB_DATA_KEY]
+            Thread.current[JOB_DATA_KEY] = nil
+            restore.call(job_data) if job_data
+
+            inner.call
           end
         end
       end
@@ -142,42 +192,30 @@ module Shoryuken
         end
       end
 
-      # Module prepended to JobWrapper to restore CurrentAttributes on execute.
+      # Module prepended to JobWrapper to hand the job data to the +execute+ callback that restores CurrentAttributes
+      # and to reset them after the job.
       module Loading
-        # Performs the job after restoring CurrentAttributes
+        # Performs the job with the attributes restored by the Active Job +execute+ callback
         #
         # @param sqs_msg [Shoryuken::Message] the SQS message
         # @param hash [Hash] the deserialized job data
         # @return [void]
         def perform(sqs_msg, hash)
-          CurrentAttributes.cattrs&.each do |key, klass_name|
-            next unless hash.key?(key)
-
-            klass = klass_name.constantize
-
-            begin
-              # Only declared attributes: other class-level writers (e.g. defaults=) would change the class itself.
-              # Keys of attributes removed between enqueue and execute are skipped too.
-              declared = Serializer.deserialize(hash[key]).select { |attr_name, _| klass.defaults.key?(attr_name.to_sym) }
-              declared.each { |attr_name, value| klass.public_send(:"#{attr_name}=", value) }
-            rescue => e
-              # Log but don't fail if attributes can't be restored
-              Shoryuken.logger.warn("Failed to restore CurrentAttributes #{klass_name}: #{e.message}")
-            end
-          end
-
+          Thread.current[JOB_DATA_KEY] = hash
           super
         ensure
+          # The callback may never run: another +execute+ callback can raise or halt before it.
+          Thread.current[JOB_DATA_KEY] = nil
           # Reset every registered CurrentAttributes class after the job - not
           # only the ones whose key was in this message.
           #
           # Why unconditional (and why this differs from Sidekiq): Sidekiq's
           # loader only touches classes present in the job and relies on the
           # Rails executor - which it runs every job inside - to reset all
-          # CurrentAttributes between units of work. Shoryuken has no such safety
-          # net: it wraps a job in the reloader/executor only when
-          # `enable_reloading` is set, which is off by default, so nothing else
-          # clears CurrentAttributes between jobs.
+          # CurrentAttributes between units of work. Shoryuken cannot rely on
+          # it: Active Job runs jobs inside that executor only in a Rails app,
+          # while plain Active Job without Rails has no executor at all, so
+          # nothing else clears CurrentAttributes between jobs there.
           #
           # A blanket reset here is therefore the only thing guaranteeing a clean
           # thread. Resetting only the present keys leaks whenever a value ends up
