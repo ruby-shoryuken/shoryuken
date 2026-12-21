@@ -76,9 +76,11 @@ with_queue_and_dir(attributes: { 'VisibilityTimeout' => '5' }) do |parent_queue,
         def perform(_sqs_msg, _body); end
       end
 
+      Shoryuken.default_worker_options.merge!('auto_delete' => true)
+
+      # the subclass is defined after the merge so the later defaults differ from the parent's copy
       class DefaultsSubWorker < DefaultsSubParentWorker; end
 
-      Shoryuken.default_worker_options.merge!('auto_delete' => true)
       Shoryuken.register_worker('#{sub_queue}', DefaultsSubWorker)
     RUBY
 
