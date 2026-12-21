@@ -11,8 +11,9 @@
 #
 # A third run persists in the usual Rails load order: the queue adapter configured in application.rb and
 # `persist` run while ActiveJob::Base is still autoloadable. A fourth run halts one job's execute with a
-# prepended callback, so the restore callback never runs for it, and checks a later plain execute on the
-# same processor thread does not restore that job's attributes.
+# prepended callback, so the restore callback never runs for it, and server middleware runs a plain
+# `ActiveJob::Base.execute` on that job's own processor thread right after its perform returns; that execute
+# must not restore the halted job's attributes.
 
 setup_sqs
 
@@ -60,9 +61,9 @@ def write_current_attributes_app(dir, queue)
     Shoryuken.enable_reloading = ENV.key?('SHORYUKEN_RELOAD')
 
     if ENV['HALT_TEST'] == '1'
-      # Halts the first execute after boot, the Shoryuken job's, so the restore callback never runs for it,
-      # and routes plain messages to ProbeWorker. An execute callback cannot see the job: the target is
-      # ActiveJob::Callbacks and the job deserializes inside the inner block.
+      # Halts the first execute after boot, the Shoryuken job's, so the restore callback never runs for it.
+      # An execute callback cannot see the job: the target is ActiveJob::Callbacks and the job deserializes
+      # inside the inner block.
       $halt_remaining = 1
       ActiveJob::Callbacks.singleton_class.set_callback(:execute, :around, prepend: true) do |_, inner|
         if $halt_remaining > 0
@@ -73,19 +74,21 @@ def write_current_attributes_app(dir, queue)
         inner.call
       end
 
-      class ProbeWorker
-        include Shoryuken::Worker
+      # Runs the probe on the halted job's own thread after its perform returned, so the probe sees what
+      # that thread still carries
+      class HaltProbeMiddleware
+        def call(_worker, _queue, _sqs_msg, body)
+          yield
 
-        shoryuken_options auto_delete: true
-
-        # Runs a plain ActiveJob::Base.execute, outside the Shoryuken job wrapper, to see what the thread carries
-        def perform(_sqs_msg, _body)
-          ActiveJob::Base.execute(ProbeJob.new.serialize)
+          ActiveJob::Base.execute(ProbeJob.new.serialize) if body['job_class'] == 'HaltJob'
         end
       end
 
-      Shoryuken.register_worker('#{queue}', Shoryuken::ActiveJob::JobWrapper)
-      Shoryuken.register_worker('#{queue}', ProbeWorker)
+      Shoryuken.configure_server do |config|
+        config.server_middleware do |chain|
+          chain.add HaltProbeMiddleware
+        end
+      end
     end
   RUBY
 
@@ -166,24 +169,12 @@ def run_halt_case(dir, queue, env)
   assert(status.success?, "the app must boot and enqueue, got #{status.inspect}: #{output}")
   assert_equal(1, queue_size(queue), "the job must be enqueued: #{output}")
 
-  # The probe goes in once the halted job is gone, so the plain execute always runs after the halted one
-  probe_sent = false
-  status, output = run_shoryuken_until('-R', '-q', queue, env: env, chdir: dir) do |log, _pid|
-    if !probe_sent && queue_size(queue).zero?
-      probe_sent = true
-      Shoryuken::Client.queues(queue).send_message(
-        message_body: 'probe',
-        message_attributes: { 'shoryuken_class' => { string_value: 'ProbeWorker', data_type: 'String' } }
-      )
-    end
-
-    log.include?('probe user: ')
-  end
+  status, output = run_shoryuken_until('-R', '-q', queue, env: env, chdir: dir) { |log, _pid| log.include?('probe user: ') }
 
   assert(status.success?, "shoryuken must exit cleanly, got #{status.inspect}: #{output}")
   refute(output.include?('halt performed'), "the halting callback must stop the job: #{output}")
   assert_includes(output, 'probe user: nil')
-  assert_equal(0, queue_size(queue), "both messages must be performed and deleted: #{output}")
+  assert_equal(0, queue_size(queue), "the halted job must be deleted: #{output}")
 end
 
 with_queue_and_dir do |queue, dir|
