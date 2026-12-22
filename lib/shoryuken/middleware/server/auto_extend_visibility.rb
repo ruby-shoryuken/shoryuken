@@ -52,6 +52,14 @@ module Shoryuken
           # @return [Shoryuken::Helpers::TimerTask] the timer task
           def auto_extend(_worker, queue, sqs_msg, _body)
             visibility_timeout = message_visibility_timeout(queue)
+
+            unless visibility_timeout
+              logger.warn do
+                "Not auto-extending visibility for #{queue}/#{sqs_msg.message_id}: could not read its visibility timeout"
+              end
+              return nil
+            end
+
             execution_interval = extension_interval(visibility_timeout)
 
             unless execution_interval

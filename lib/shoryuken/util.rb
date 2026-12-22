@@ -68,16 +68,20 @@ module Shoryuken
     private
 
     # Returns the visibility timeout that applies to a message of the queue: the receive-time visibility_timeout
-    # when it is set, else the queue's VisibilityTimeout attribute.
+    # when it is set, else the queue's VisibilityTimeout attribute, or nil when SQS does not return it.
     #
     # @param queue [String] the queue name
-    # @return [Integer] the visibility timeout in seconds
+    # @return [Integer, nil] the visibility timeout in seconds
     def message_visibility_timeout(queue)
       opts = Shoryuken.sqs_client_receive_message_opts
       # resolving the queue's group only pays off when some receive option can carry a visibility_timeout
       group = Shoryuken.queue_group(queue) if opts.any? { |_name, o| o && o[:visibility_timeout] }
       options = Shoryuken.receive_message_opts_raw(queue, group)
       (options && options[:visibility_timeout]) || Shoryuken::Client.queues(queue).visibility_timeout
+    rescue Aws::SQS::Errors::ServiceError, Seahorse::Client::NetworkingError => e
+      # the value only feeds a warning and the visibility auto extension, so a failed SQS request must not fail the job
+      logger.warn { "Could not read the visibility timeout of #{queue}: #{e.message} (#{e.class})" }
+      nil
     end
   end
 end
