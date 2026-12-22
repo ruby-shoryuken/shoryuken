@@ -52,6 +52,21 @@ RSpec.describe Shoryuken::Worker do
       expect(Shoryuken.worker_registry.workers('queue3')).to eq([WorkerMultipleQueues])
     end
 
+    it 'accepts a frozen array as a queue without changing it' do
+      queues = %i[frozen_queue1 frozen_queue2].freeze
+
+      class WorkerFrozenQueues
+        include Shoryuken::Worker
+      end
+
+      WorkerFrozenQueues.shoryuken_options queue: queues
+
+      expect(queues).to eq(%i[frozen_queue1 frozen_queue2])
+      expect(WorkerFrozenQueues.get_shoryuken_options['queue']).to eq(%w[frozen_queue1 frozen_queue2])
+      expect(Shoryuken.worker_registry.workers('frozen_queue1')).to eq([WorkerFrozenQueues])
+      expect(Shoryuken.worker_registry.workers('frozen_queue2')).to eq([WorkerFrozenQueues])
+    end
+
     it 'is possible to configure the global defaults' do
       queue = SecureRandom.uuid
       Shoryuken.default_worker_options['queue'] = queue

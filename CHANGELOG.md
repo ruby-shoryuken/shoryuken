@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- Fix: `shoryuken_options queue:` accepts a frozen Array and no longer changes the Array passed in
+
 - Fix: a failed `GetQueueAttributes` request for the queue's visibility timeout no longer fails the job
   - `Timing` no longer logs `failed in` for a job that finished and was deleted, and its SQS error no longer
     reaches `Shoryuken.exception_handlers`: a warning is logged and the `exceeded the visibility timeout` check
