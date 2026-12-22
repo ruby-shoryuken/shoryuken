@@ -49,6 +49,17 @@ RSpec.describe Shoryuken::Queue do
       end
     end
 
+    context 'when queue ARN of the China partition supplied' do
+      let(:queue_arn) { 'arn:aws-cn:sqs:cn-north-1:000000000000:queue-name' }
+
+      it 'initializes by the China partition URL' do
+        subject = described_class.new(sqs, queue_arn)
+
+        expect(subject.name).to eq('queue-name')
+        expect(subject.url).to eq('https://sqs.cn-north-1.amazonaws.com.cn/000000000000/queue-name')
+      end
+    end
+
     context 'when invalid queue ARN supplied' do
       let(:queue_arn) { 'arn:aws:sqs::000000000000:queue-name' }
 
