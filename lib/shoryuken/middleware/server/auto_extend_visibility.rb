@@ -49,7 +49,7 @@ module Shoryuken
           # @param queue [String] the queue name
           # @param sqs_msg [Shoryuken::Message] the message
           # @param _body [Object] the parsed message body (unused)
-          # @return [Shoryuken::Helpers::TimerTask] the timer task
+          # @return [Shoryuken::Helpers::TimerTask, nil] the timer task, or nil when the message is not extended
           def auto_extend(_worker, queue, sqs_msg, _body)
             visibility_timeout = message_visibility_timeout(queue)
 
