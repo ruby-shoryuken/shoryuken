@@ -1,5 +1,15 @@
 ## [Unreleased]
 
+- Fix: a failed `GetQueueAttributes` request for the queue's visibility timeout no longer fails the job
+  - `Timing` no longer logs `failed in` for a job that finished and was deleted, and its SQS error no longer
+    reaches `Shoryuken.exception_handlers`: a warning is logged and the `exceeded the visibility timeout` check
+    is skipped
+  - A worker with `auto_visibility_timeout: true` now runs its job without visibility extension, with a warning,
+    instead of failing before `perform`; such a failure counted a receive and could move the message to the
+    dead-letter queue without the job ever running
+  - Only `Aws::SQS::Errors::ServiceError` and `Seahorse::Client::NetworkingError` are caught; any other error
+    from the lookup still fails the job
+
 - Fix: `Shoryuken::Logging.logger=` set after `Shoryuken.logger` was read now takes effect
   - `shoryuken -v` reads `Shoryuken.logger` to set the log level before `-r` files load; a logger set in a `-r`
     file was ignored and the server kept logging to stdout
