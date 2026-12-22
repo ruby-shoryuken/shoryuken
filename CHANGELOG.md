@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- Fix: `Queue` builds the right URL for a queue ARN in the China partition (`arn:aws-cn:sqs:...`) and the isolated AWS regions, instead of a host without the `.cn` suffix
+
 - Fix: a failed `GetQueueAttributes` request for the queue's visibility timeout no longer fails the job
   - `Timing` no longer logs `failed in` for a job that finished and was deleted, and its SQS error no longer
     reaches `Shoryuken.exception_handlers`: a warning is logged and the `exceeded the visibility timeout` check
