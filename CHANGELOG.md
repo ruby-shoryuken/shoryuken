@@ -11,6 +11,18 @@
     `Concurrent::RejectedExecutionError` still counts when concurrent-ruby is loaded
   - `shoryuken start` no longer sends concurrent-ruby's log (`Concurrent.global_logger`) to the Shoryuken logger
 
+- Fix: `Queue` builds the right URL for a queue ARN in the China partition (`arn:aws-cn:sqs:...`) and the isolated AWS regions, instead of a host without the `.cn` suffix
+
+- Fix: a failed `GetQueueAttributes` request for the queue's visibility timeout no longer fails the job
+  - `Timing` no longer logs `failed in` for a job that finished and was deleted, and its SQS error no longer
+    reaches `Shoryuken.exception_handlers`: a warning is logged and the `exceeded the visibility timeout` check
+    is skipped
+  - A worker with `auto_visibility_timeout: true` now runs its job without visibility extension, with a warning,
+    instead of failing before `perform`; such a failure counted a receive and could move the message to the
+    dead-letter queue without the job ever running
+  - Only `Aws::SQS::Errors::ServiceError` and `Seahorse::Client::NetworkingError` are caught; any other error
+    from the lookup still fails the job
+
 - Fix: `Shoryuken::Logging.logger=` set after `Shoryuken.logger` was read now takes effect
   - `shoryuken -v` reads `Shoryuken.logger` to set the log level before `-r` files load; a logger set in a `-r`
     file was ignored and the server kept logging to stdout
@@ -40,12 +52,6 @@
   - The `default` group added with `Shoryuken.add_group('default')` without its own `polling_strategy` uses the
     global one; `check` and `start` now fail with the `polling_strategy` key-path `[FAIL]` and exit 1, the same
     form as any other unknown strategy name
-
-- Docs: the wiki documents the `aws-sdk-core` retry mode change
-  - `aws-sdk-core` >= 3.267.0 defaults to `retry_mode: standard`; Shoryuken does not override it, so updating the
-    AWS gems changes how failed SQS calls are retried
-  - See [Retries of the AWS SDK](https://github.com/ruby-shoryuken/shoryuken/wiki/Configure-the-AWS-Client#retries-of-the-aws-sdk)
-    for what changes and how to set `retry_mode` or `max_attempts`
 
 - Fix: the `Timing` middleware warning `exceeded the visibility timeout by N ms` now compares the job time with the
   visibility timeout that applies to the message: the `visibility_timeout` from `sqs_client_receive_message_opts`
