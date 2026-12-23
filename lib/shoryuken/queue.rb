@@ -345,7 +345,9 @@ module Shoryuken
         raise Errors::InvalidArnError, "Invalid ARN: #{arn_str}. A valid ARN must include: region, account_id and resource."
       end
 
-      "https://sqs.#{region}.amazonaws.com/#{account_id}/#{resource}"
+      endpoint = Aws::SQS::EndpointProvider.new.resolve_endpoint(Aws::SQS::EndpointParameters.new(region: region))
+
+      "#{endpoint.url}/#{account_id}/#{resource}"
     end
 
     # Sets the queue name and URL from a name, URL, or ARN
