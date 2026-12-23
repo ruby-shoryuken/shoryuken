@@ -546,7 +546,7 @@ RSpec.describe Shoryuken::Manager do
 
       subject.send(:assign, queue, sqs_msg)
 
-      expect(subject.send(:busy)).to eq(0)
+      expect(subject.busy).to eq(0)
     end
 
     it 'runs completion exactly once when processing raises' do
@@ -556,7 +556,7 @@ RSpec.describe Shoryuken::Manager do
 
       subject.send(:assign, queue, sqs_msg)
 
-      expect(subject.send(:busy)).to eq(0)
+      expect(subject.busy).to eq(0)
     end
 
     it 'does not release a message it processes' do
@@ -572,7 +572,7 @@ RSpec.describe Shoryuken::Manager do
       subject.send(:assign, queue, sqs_msg)
 
       expect(polling_strategy).to have_received(:message_processed).once
-      expect(subject.send(:busy)).to eq(0)
+      expect(subject.busy).to eq(0)
     end
 
     context 'when the executor rejects the worker post' do
@@ -591,7 +591,7 @@ RSpec.describe Shoryuken::Manager do
 
         expect { subject.send(:assign, queue, sqs_msg) }.not_to raise_error
 
-        expect(subject.send(:busy)).to eq(0)
+        expect(subject.busy).to eq(0)
       end
 
       it 'does not run the FIFO message_processed callback' do
@@ -604,7 +604,7 @@ RSpec.describe Shoryuken::Manager do
 
         subject.send(:assign, queue, sqs_msg)
 
-        expect(subject.send(:busy)).to eq(0)
+        expect(subject.busy).to eq(0)
       end
     end
   end
@@ -830,8 +830,8 @@ RSpec.describe Shoryuken::Manager do
     end
   end
 
-  describe '#handle_dispatch_error' do
-    let(:error) { StandardError.new('boom') }
+  describe 'a failing dispatch' do
+    before { allow(fetcher).to receive(:fetch).and_raise(StandardError, 'boom') }
 
     context 'when running under the CLI (server mode)' do
       before { allow(Shoryuken).to receive(:server?).and_return(true) }
@@ -839,7 +839,7 @@ RSpec.describe Shoryuken::Manager do
       it 'stops the manager and signals the process to shut down' do
         expect(Process).to receive(:kill).with('USR1', Process.pid)
 
-        subject.send(:handle_dispatch_error, error)
+        subject.start
 
         expect(subject.running?).to be false
         expect(subject.failed?).to be true
@@ -852,7 +852,7 @@ RSpec.describe Shoryuken::Manager do
       it 'stops the manager without signalling the process' do
         expect(Process).not_to receive(:kill)
 
-        subject.send(:handle_dispatch_error, error)
+        subject.start
 
         expect(subject.running?).to be false
         expect(subject.failed?).to be true

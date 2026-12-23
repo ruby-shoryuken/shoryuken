@@ -222,9 +222,12 @@ RSpec.describe Shoryuken::Logging do
   end
 
   describe '.logger=' do
+    before do
+      @default_logger = described_class.logger
+    end
+
     after do
-      # Reset the instance variable to avoid affecting other tests
-      described_class.instance_variable_set(:@logger, nil)
+      described_class.logger = @default_logger
     end
 
     it 'sets the logger instance' do
