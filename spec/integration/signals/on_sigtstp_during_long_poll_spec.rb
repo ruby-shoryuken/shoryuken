@@ -52,6 +52,6 @@ setup_sqs
 
     assert_includes(output, 'Found 1 messages', "batch: #{batch}: the long poll must return the message: #{output}")
     refute(output.include?('performed: '), "batch: #{batch}: the message must not be processed: #{output}")
-    assert_equal({ visible: 1, in_flight: 0 }, counts, "batch: #{batch}: the message must be released before TERM: #{output}")
+    assert_equal({ visible: 1, in_flight: 0 }, counts, "batch: #{batch}: it must be released before TERM: #{output}")
   end
 end
