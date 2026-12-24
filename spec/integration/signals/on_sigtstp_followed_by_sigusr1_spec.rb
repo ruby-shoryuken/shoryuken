@@ -29,8 +29,11 @@ with_queue_and_dir do |queue, dir|
   end
 
   assert(status.success?, "the process must exit with status 0, got #{status.inspect}: #{output}")
-  assert_includes(output, 'Received USR1, will soft shutdown', "got: #{output}")
 
-  events = output.scan(/lifecycle event: (\w+)/).flatten
-  assert_equal(%w[startup quiet shutdown stopped], events, "every lifecycle event must fire once, got: #{output}")
+  sequence = output.scan(/lifecycle event: (\w+)|(Received USR1)/).map(&:compact).flatten
+  assert_equal(
+    ['startup', 'quiet', 'Received USR1', 'shutdown', 'stopped'],
+    sequence,
+    "only USR1 must stop the process, and every lifecycle event must fire once, got: #{output}"
+  )
 end

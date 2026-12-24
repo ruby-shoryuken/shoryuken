@@ -30,18 +30,24 @@ with_queue_and_dir(attributes: { 'VisibilityTimeout' => '60' }) do |queue, dir|
   Shoryuken::Client.queues(queue).send_message(message_body: 'slow')
 
   tstp_sent = false
+  quiet_at = nil
   status, output = run_shoryuken_until('-q', queue, '-t', '1', '-r', boot_file, signal: 'TERM') do |log, pid|
     tstp_sent ||= log.include?('job started') && Process.kill('TSTP', pid)
-    log.include?('lifecycle event: quiet')
+    quiet_at ||= Time.now if log.include?('lifecycle event: quiet')
+    # Past the 1 s timeout, which must not run before TERM
+    quiet_at && Time.now - quiet_at > 2
   end
 
   assert(status.success?, "the process must exit with status 0, got #{status.inspect}: #{output}")
   assert_includes(output, 'Received TSTP, will stop accepting new work', "got: #{output}")
-  assert_includes(output, 'Received TERM, will shutdown', "got: #{output}")
 
   assert_includes(output, 'Killing 1 busy worker after the 1s shutdown timeout', "got: #{output}")
   assert_equal({ visible: 1, in_flight: 0 }, queue_counts(queue), "the killed worker's message must be released: #{output}")
 
-  events = output.scan(/lifecycle event: (\w+)/).flatten
-  assert_equal(%w[startup quiet shutdown stopped], events, "every lifecycle event must fire once, got: #{output}")
+  sequence = output.scan(/lifecycle event: (\w+)|(Received TERM|Killing)/).map(&:compact).flatten
+  assert_equal(
+    ['startup', 'quiet', 'Received TERM', 'shutdown', 'Killing', 'stopped'],
+    sequence,
+    "only TERM must do the full stop, and every lifecycle event must fire once, got: #{output}"
+  )
 end
