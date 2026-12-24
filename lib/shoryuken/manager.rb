@@ -368,20 +368,6 @@ module Shoryuken
       Shoryuken.worker_registry.batch_receive_messages?(queue.name)
     end
 
-    # Patches a batch array with a message_id method
-    #
-    # @param sqs_msgs [Array<Aws::SQS::Types::Message>] the batch of messages
-    # @return [Array<Aws::SQS::Types::Message>] the patched batch
-    def patch_batch!(sqs_msgs)
-      sqs_msgs.instance_eval do
-        def message_id
-          "batch-with-#{size}-messages"
-        end
-      end
-
-      sqs_msgs
-    end
-
     # Handles errors during dispatch
     #
     # @param error [Exception] the exception that occurred

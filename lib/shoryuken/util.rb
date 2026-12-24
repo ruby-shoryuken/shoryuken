@@ -67,6 +67,20 @@ module Shoryuken
 
     private
 
+    # Patches a batch array with a message_id method
+    #
+    # @param sqs_msgs [Array<Aws::SQS::Types::Message>] the batch of messages
+    # @return [Array<Aws::SQS::Types::Message>] the patched batch
+    def patch_batch!(sqs_msgs)
+      sqs_msgs.instance_eval do
+        def message_id
+          "batch-with-#{size}-messages"
+        end
+      end
+
+      sqs_msgs
+    end
+
     # Returns the visibility timeout that applies to a message of the queue: the receive-time visibility_timeout
     # when it is set, else the queue's VisibilityTimeout attribute, or nil when SQS does not return it.
     #

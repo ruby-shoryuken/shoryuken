@@ -1,5 +1,15 @@
 ## [Unreleased]
 
+- Feature: `require 'shoryuken/testing'` adds `Shoryuken::Testing` to test workers through their server middleware
+  chain without SQS
+  - `Shoryuken::Testing.process(MyWorker, message)` runs the body parser, the global and the worker's middleware,
+    `perform` and the exception handlers; an error no middleware handles reaches the test
+  - `Shoryuken::Testing.message(body, receive_count: 2)` builds the message; after `process`, `#deleted?` and
+    `#visibility_timeout` tell what the worker and the middleware did to it
+  - `Shoryuken::Testing.enqueued { MyWorker.perform_in(60, body) }` returns the messages the block sent, with their
+    `:queue` and `:delay_seconds`
+  - `Worker::InlineExecutor` still runs `perform` without middleware and ignores the `perform_in` delay
+
 - Fix: `Queue` builds the right URL for a queue ARN in the China partition (`arn:aws-cn:sqs:...`) and the isolated AWS regions, instead of a host without the `.cn` suffix
 
 - Fix: a failed `GetQueueAttributes` request for the queue's visibility timeout no longer fails the job
