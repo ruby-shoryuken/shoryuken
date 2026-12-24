@@ -51,7 +51,6 @@ setup_sqs
 with_queue_and_dir do |queue, dir|
   with_queue_and_dir do |other_queue, _dir|
     queues = [queue, other_queue]
-    started = File.join(dir, 'started')
     boot_file = write_quiet_workers(dir, queue, other_queue)
 
     Shoryuken::Client.queues(queue).send_message(message_body: 'in flight')
@@ -59,7 +58,7 @@ with_queue_and_dir do |queue, dir|
     tstp_sent = false
     quiet_at = nil
     status, output = run_shoryuken_until('-q', queue, '-t', '1', '-r', boot_file, signal: 'TERM') do |log, pid|
-      tstp_sent ||= File.exist?(started) && Process.kill('TSTP', pid)
+      tstp_sent ||= File.exist?(File.join(dir, 'started')) && Process.kill('TSTP', pid)
 
       if !quiet_at && log.include?('lifecycle event: quiet')
         quiet_at = Time.now
