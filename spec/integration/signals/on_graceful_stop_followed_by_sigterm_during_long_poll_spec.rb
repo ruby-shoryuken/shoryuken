@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# This spec tests that a TERM sent while the graceful stop of a TSTP or a USR1 waits for an in-flight long poll stops
+# This spec tests that a TERM sent after a TSTP or a USR1, while a long poll is still in flight, stops
 # `shoryuken start` within the shutdown timeout.
 #
 # It used to wait for the long poll to end (up to `wait_time_seconds`), because the signal loop ran the graceful stop

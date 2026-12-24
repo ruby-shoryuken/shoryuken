@@ -76,6 +76,87 @@ RSpec.describe Shoryuken::Launcher do
     end
   end
 
+  describe '#quiet' do
+    let(:events) { [] }
+
+    before do
+      [first_group_manager, second_group_manager].each do |manager|
+        allow(manager).to receive(:quiet) { events << :"quiet_#{manager.group}" }
+        allow(manager).to receive(:stop_new_dispatching)
+        allow(manager).to receive(:await_dispatching_in_progress)
+      end
+      allow(subject).to receive(:fire_event) { |event, *| events << event }
+    end
+
+    it 'quiets every manager, then fires only the quiet event' do
+      subject.quiet
+
+      expect(events).to eq(%i[quiet_first_group quiet_second_group quiet])
+      expect(subject).to have_received(:fire_event).with(:quiet, true)
+    end
+
+    it 'keeps the executor running and the launcher healthy' do
+      subject.quiet
+
+      expect(executor).to be_running
+      expect(subject.healthy?).to be true
+    end
+
+    it 'does not run the stop_callback' do
+      callback = double(:stop_callback, call: nil)
+      allow(Shoryuken).to receive(:stop_callback).and_return(callback)
+
+      subject.quiet
+
+      expect(callback).not_to have_received(:call)
+    end
+
+    it 'does nothing when already quiet' do
+      subject.quiet
+
+      expect { subject.quiet }.not_to(change { events.dup })
+    end
+
+    it 'does nothing once a stop has started' do
+      subject.stop!
+
+      expect { subject.quiet }.not_to(change { events.dup })
+    end
+
+    %i[stop stop!].each do |stop|
+      it "leaves the full stop to ##{stop}, which does not fire the quiet event again" do
+        subject.quiet
+        events.clear
+
+        subject.public_send(stop)
+
+        expect(events).to eq(%i[shutdown stopped])
+        expect(first_group_manager).to have_received(:stop_new_dispatching)
+        expect(second_group_manager).to have_received(:stop_new_dispatching)
+        expect(executor).to be_shutdown
+      end
+    end
+
+    it 'lets a slow quiet handler finish before a stop! goes on' do
+      release = Queue.new
+      allow(subject).to receive(:fire_event) do |event, *|
+        release.pop if event == :quiet
+        events << event
+      end
+      quieting = Thread.new { subject.quiet }
+      Thread.pass until quieting.status == 'sleep'
+      stopping = Thread.new { subject.stop! }
+      Thread.pass until stopping.status == 'sleep' || !stopping.alive?
+
+      release << true
+      [quieting, stopping].each(&:join)
+
+      expect(events.last(3)).to eq(%i[quiet shutdown stopped])
+    ensure
+      release.close
+    end
+  end
+
   describe '#stop' do
     before do
       allow(first_group_manager).to receive(:stop_new_dispatching)
@@ -645,6 +726,13 @@ RSpec.describe Shoryuken::Launcher do
   describe '#stopping?' do
     it 'returns false by default' do
       expect(subject.stopping?).to be false
+    end
+
+    it 'stays false after quiet is called' do
+      allow(first_group_manager).to receive(:quiet)
+      allow(second_group_manager).to receive(:quiet)
+
+      expect { subject.quiet }.not_to(change { subject.stopping? }.from(false))
     end
 
     it 'returns true after stop is called' do

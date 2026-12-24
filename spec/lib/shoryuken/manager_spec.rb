@@ -45,6 +45,26 @@ RSpec.describe Shoryuken::Manager do
     end
   end
 
+  describe '#quiet' do
+    it 'stops the dispatch loop and keeps the manager running' do
+      subject.quiet
+
+      subject.start
+
+      expect(fetcher).not_to have_received(:fetch)
+      expect(subject).to be_running
+      expect(subject).not_to be_failed
+    end
+
+    it 'releases the waiters of a later stop when the dispatch loop never ran' do
+      subject.quiet
+
+      waiter = Thread.new { subject.await_dispatching_in_progress }
+
+      expect(waiter.join(5)).to eq(waiter)
+    end
+  end
+
   describe '#await_dispatching_in_progress' do
     it 'returns for repeated graceful stops (e.g. TSTP followed by USR1)' do
       subject.stop_new_dispatching
@@ -237,6 +257,31 @@ RSpec.describe Shoryuken::Manager do
       expect(Shoryuken::Processor).not_to have_received(:process)
     end
 
+    it 'releases every message with one request when the manager is quieted during the receive' do
+      allow(fetcher).to receive(:fetch) do
+        subject.quiet
+        messages
+      end
+
+      subject.start
+
+      expect(fetcher).to have_received(:fetch).once
+      expect(released_receipt_handles).to eq(%w[m1 m2 m3])
+      expect(Shoryuken::Processor).not_to have_received(:process)
+    end
+
+    it 'processes the messages of the receive when only new dispatching is stopped' do
+      allow(fetcher).to receive(:fetch) do
+        subject.stop_new_dispatching
+        messages
+      end
+
+      subject.start
+
+      messages.each { |message| expect(Shoryuken::Processor).to have_received(:process).with(queue, message).once }
+      expect(client).not_to have_received(:change_message_visibility_batch)
+    end
+
     it 'does not raise or fail the manager when the release fails' do
       allow(subject).to receive(:running?).and_return(true, true, false)
       allow(client).to receive(:change_message_visibility_batch).and_raise('change visibility failed')
@@ -311,6 +356,20 @@ RSpec.describe Shoryuken::Manager do
 
     it 'releases every message of the batch with one request when the manager stops during the receive' do
       allow(subject).to receive(:running?).and_return(true, true, false)
+
+      subject.start
+
+      expect(client).to have_received(:change_message_visibility_batch).once do |args|
+        expect(args[:entries].map { |entry| entry[:receipt_handle] }).to eq(%w[m1 m2])
+      end
+      expect(Shoryuken::Processor).not_to have_received(:process)
+    end
+
+    it 'releases every message of the batch with one request when the manager is quieted during the receive' do
+      allow(fetcher).to receive(:fetch) do
+        subject.quiet
+        messages
+      end
 
       subject.start
 
@@ -434,6 +493,18 @@ RSpec.describe Shoryuken::Manager do
 
     it 'dispatches again as soon as a processor finishes' do
       expect_dispatch_once_free(1) { 1 }
+    end
+
+    it 'does not fetch when the manager is quieted while it waits for a processor' do
+      processings, next_dispatch = occupy_processors
+      dispatcher = Thread.new { next_dispatch.call }
+      Thread.pass until dispatcher.status == 'sleep' || !dispatcher.alive?
+
+      subject.quiet
+      processings.first.call
+
+      expect(dispatcher.join(5)).to eq(dispatcher)
+      expect(fetcher).to have_received(:fetch).once
     end
 
     it 'waits up to MIN_DISPATCH_INTERVAL when no processor finishes' do

@@ -36,8 +36,6 @@ module Shoryuken
     def run(options)
       self_read, @self_write = IO.pipe
       @graceful_stop = nil
-      @graceful_stop_done = false
-      @exit_after_graceful_stop = false
 
       trap_signals
 
@@ -189,31 +187,12 @@ module Shoryuken
       nil
     end
 
-    # Executes a soft shutdown on USR1 signal. Exits with status 1 when a fatal dispatch error sent the signal, so a
-    # process supervisor sees a crash.
+    # Executes a soft shutdown on USR1 signal. Runs the graceful stop in a thread, so that a TERM or INT that arrives
+    # during it is still handled at once.
     #
     # @return [void]
     def execute_soft_shutdown
       logger.info { 'Received USR1, will soft shutdown' }
-
-      @exit_after_graceful_stop = true
-      start_graceful_stop
-    end
-
-    # Executes a terminal stop on TSTP signal
-    #
-    # @return [void]
-    def execute_terminal_stop
-      logger.info { 'Received TSTP, will stop accepting new work' }
-
-      start_graceful_stop
-    end
-
-    # Runs the graceful stop in a thread, so that a TERM or INT that arrives during it is still handled at once
-    #
-    # @return [void]
-    def start_graceful_stop
-      return finish_graceful_stop if @graceful_stop_done
 
       @graceful_stop ||= Thread.new do
         Thread.current.report_on_exception = false
@@ -223,14 +202,24 @@ module Shoryuken
       end
     end
 
-    # Runs on the main thread once the graceful stop has ended. Raises its error, and exits after a soft shutdown.
+    # Stops fetching on TSTP signal and keeps the process and its in-flight workers running. Runs in a thread, so that a
+    # signal that arrives during a slow quiet handler is still handled at once.
+    #
+    # @return [void]
+    def execute_quiet
+      logger.info { 'Received TSTP, will stop accepting new work' }
+
+      Thread.new { @launcher.quiet }
+    end
+
+    # Runs on the main thread once the graceful stop has ended. Raises its error, or exits: with status 1 when a fatal
+    # dispatch error sent the USR1, so a process supervisor sees a crash.
     #
     # @return [void]
     def finish_graceful_stop
-      @graceful_stop_done = true
       @graceful_stop.value
 
-      exit(@launcher.failed? ? 1 : 0) if @exit_after_graceful_stop
+      exit(@launcher.failed? ? 1 : 0)
     end
 
     # Prints backtraces of all threads
@@ -258,7 +247,7 @@ module Shoryuken
       case sig
       when 'USR1' then execute_soft_shutdown
       when 'TTIN' then print_threads_backtrace
-      when 'TSTP' then execute_terminal_stop
+      when 'TSTP' then execute_quiet
       when GRACEFUL_STOP_DONE then finish_graceful_stop
       when 'TERM', 'INT'
         logger.info { "Received #{sig}, will shutdown" }
