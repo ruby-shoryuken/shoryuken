@@ -203,7 +203,8 @@ module Shoryuken
     end
 
     # Stops fetching on TSTP signal and keeps the process and its in-flight workers running. Runs in a thread, so that a
-    # slow quiet handler does not block the signal loop.
+    # slow quiet handler does not block the signal loop. A TERM or INT handled before the thread quiets the launcher
+    # stops it without the quiet event.
     #
     # @return [void]
     def execute_quiet

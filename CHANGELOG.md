@@ -4,6 +4,8 @@
   its busy workers running until TERM, INT or USR1 does the full stop
   - TSTP fires only the `quiet` event. `stop_callback` and the `shutdown` and `stopped` events, which ran on TSTP,
     now run on the signal that follows; `quiet` does not fire again
+  - A TERM, INT or USR1 handled before the quiet has begun, for example one sent together with TSTP, stops the
+    process as it does without a TSTP; TERM and INT then fire no `quiet` event
   - Busy workers run on without a limit; they were killed after `timeout`
   - Messages returned by a receive in progress when TSTP arrives are made visible again at once; they were processed
   - `Shoryuken.healthy?` stays `true` after TSTP; it was `false`

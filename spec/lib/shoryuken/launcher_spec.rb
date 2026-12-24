@@ -144,7 +144,7 @@ RSpec.describe Shoryuken::Launcher do
         events << event
       end
       quieting = Thread.new { subject.quiet }
-      Thread.pass until quieting.status == 'sleep'
+      Thread.pass until quieting.status == 'sleep' || !quieting.alive?
       stopping = Thread.new { subject.stop! }
       Thread.pass until stopping.status == 'sleep' || !stopping.alive?
 
