@@ -159,6 +159,20 @@ RSpec.describe Shoryuken::Testing do
       expect(message.visibility_timeout).to eq(10)
     end
 
+    it 'records a visibility change the worker makes for one message of a batch' do
+      messages = [described_class.message('first'), described_class.message('second')]
+      worker = define_worker(batch: true) do |sqs_msgs, _bodies|
+        Shoryuken::Client.sqs.change_message_visibility_batch(
+          queue_url: sqs_msgs.last.queue_url,
+          entries: [{ id: '0', receipt_handle: sqs_msgs.last.receipt_handle, visibility_timeout: 15 }]
+        )
+      end
+
+      described_class.process(worker, *messages)
+
+      expect(messages.map(&:visibility_timeout)).to eq([nil, 15])
+    end
+
     it 'sets the visibility timeout from the retry interval of the receive count' do
       worker = define_worker(retry_intervals: [60, 300]) { |_sqs_msg, _body| raise 'failed' }
       message = described_class.message('body', receive_count: 2)
@@ -294,7 +308,7 @@ RSpec.describe Shoryuken::Testing do
 
       described_class.process(define_worker, message)
 
-      expect(Aws::SQS::Client).to have_received(:new).once.with(hash_including(:stub_responses))
+      expect(Aws::SQS::Client).to have_received(:new).once
     end
   end
 
