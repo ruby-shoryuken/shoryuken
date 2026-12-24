@@ -543,7 +543,6 @@ RSpec.describe Shoryuken::Testing do
     end
 
     it 'keeps the messages of parallel tests apart' do
-      recorder = calls
       worker = define_worker
       entered = Thread::Queue.new
       release = Thread::Queue.new
@@ -553,14 +552,14 @@ RSpec.describe Shoryuken::Testing do
           entered << true
           release.pop(timeout: 5)
           worker.perform_async('first')
-          recorder << :first
+          calls << :first
         end
       end
       entered.pop(timeout: 5)
       second = Thread.new do
         described_class.enqueued do
           worker.perform_async('second')
-          recorder << :second
+          calls << :second
         end
       end
       deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 5
