@@ -22,10 +22,12 @@ jobs:
     outputs:
       code: ${{ steps.filter.outputs.code }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # A push compares against its `before` commit, which needs the history
-          fetch-depth: ${{ github.event_name == 'push' && 0 || 2 }}
+          persist-credentials: false
+          # A push compares against its `before` commit, which needs the history.
+          # The PR branch comes first: `&& 0 ||` always gives 2, because 0 is falsy
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
 
       - name: Detect code changes
         id: filter
