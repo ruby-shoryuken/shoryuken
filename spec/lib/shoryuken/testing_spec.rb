@@ -40,8 +40,10 @@ RSpec.describe Shoryuken::Testing do
   before { Shoryuken.sqs_client = sqs_client }
 
   after do
-    Shoryuken.server_middleware { |chain| chain.remove(GlobalMiddleware) } if defined?(GlobalMiddleware)
-    Shoryuken.client_middleware(&:clear)
+    Shoryuken.configure do |config|
+      config.server_middleware.remove(GlobalMiddleware) if defined?(GlobalMiddleware)
+      config.client_middleware.clear
+    end
   end
 
   describe '.message' do
