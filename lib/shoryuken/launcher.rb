@@ -234,17 +234,13 @@ module Shoryuken
     end
 
     # Drains in-flight asynchronous ActiveJob sends, so jobs enqueued just before shutdown (e.g. by a worker) reach SQS
-    # instead of being dropped when the process exits. Covers the adapter of every loaded job class that supports
-    # draining (i.e. ShoryukenConcurrentSendAdapter), including adapters set on a single job class.
+    # instead of being dropped when the process exits.
     #
     # @param deadline [Float, nil] monotonic time by which the drain must finish, or nil to wait without a deadline
     # @return [void]
     def drain_pending_active_job_sends(deadline)
-      return unless defined?(::ActiveJob::Base)
-
       shutdown_step(:drain_pending_active_job_sends) do
-        adapters = [::ActiveJob::Base, *::ActiveJob::Base.descendants].map(&:queue_adapter).uniq
-        adapters.select! { |adapter| adapter.respond_to?(:wait_for_pending_sends) }
+        adapters = ActiveJobRegistration.background_send_adapters
         next if adapters.empty?
 
         logger.info { 'Draining in-flight ActiveJob sends' }

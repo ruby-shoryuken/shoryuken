@@ -1,11 +1,23 @@
 # frozen_string_literal: true
 
+require 'active_job'
+require 'active_job/extensions'
+require 'active_job/queue_adapters/shoryuken_concurrent_send_adapter'
 require 'shoryuken/testing'
+
+class BackgroundSendJob < ActiveJob::Base
+  self.queue_adapter = ActiveJob::QueueAdapters::ShoryukenConcurrentSendAdapter.new
+  queue_as :background
+
+  def perform; end
+end
 
 RSpec.describe Shoryuken::Testing do
   let(:calls) { [] }
   let(:message) { described_class.message('body') }
-  let(:sqs_client) { Aws::SQS::Client.new(stub_responses: true) }
+  let(:sqs_client) do
+    Aws::SQS::Client.new(stub_responses: { get_queue_url: { queue_url: 'https://sqs.us-east-1.amazonaws.com/1/configured' } })
+  end
 
   # A new class per example: a worker keeps the middleware chain of its first use
   def define_worker(name = 'TestedWorker', **options, &perform)
@@ -37,6 +49,24 @@ RSpec.describe Shoryuken::Testing do
     )
   end
 
+  # Holds each background send until the caller had the time to go on without it
+  def slow_down_sends
+    stub_const(
+      'SlowMiddleware',
+      Class.new do
+        def call(_options)
+          sleep 0.05
+          yield
+        end
+      end
+    )
+    Shoryuken.configure { |config| config.client_middleware { |chain| chain.add(SlowMiddleware) } }
+  end
+
+  def configured_sends
+    sqs_client.api_requests.count { |request| request[:operation_name] == :send_message }
+  end
+
   before { Shoryuken.sqs_client = sqs_client }
 
   after do
@@ -56,7 +86,7 @@ RSpec.describe Shoryuken::Testing do
     end
 
     it 'sets the receive count next to the given attributes' do
-      message = described_class.message('body', receive_count: 3, attributes: { 'MessageGroupId' => 'g' })
+      message = described_class.message('body', receive_count: 3, attributes: { MessageGroupId: 'g' })
 
       expect(message.attributes).to eq('ApproximateReceiveCount' => '3', 'MessageGroupId' => 'g')
     end
@@ -85,6 +115,7 @@ RSpec.describe Shoryuken::Testing do
     it 'is not deleted and has no changed visibility before it is processed' do
       expect(message).not_to be_deleted
       expect(message.visibility_timeout).to be_nil
+      expect(message).not_to be_last_receive
     end
   end
 
@@ -204,6 +235,26 @@ RSpec.describe Shoryuken::Testing do
       expect(message).not_to be_deleted
     end
 
+    it 'gives the middleware the worker instance that performs' do
+      recorder = calls
+      stub_const(
+        'InstanceMiddleware',
+        Class.new do
+          define_method(:call) do |worker, _queue, _sqs_msg, _body, &block|
+            recorder << worker
+            block.call
+          end
+        end
+      )
+      worker = define_worker { |_sqs_msg, _body| recorder << self }
+      worker.server_middleware { |chain| chain.add(InstanceMiddleware) }
+
+      described_class.process(worker, message)
+
+      expect(calls.size).to eq(2)
+      expect(calls.first).to be(calls.last)
+    end
+
     it 'passes an error from the worker constructor to the exception handlers' do
       handled = []
       Shoryuken.exception_handlers = [->(error, _queue, _sqs_msg) { handled << error.message }]
@@ -292,6 +343,46 @@ RSpec.describe Shoryuken::Testing do
       expect(sqs_client.api_requests).to be_empty
       expect(Shoryuken.sqs_client).to be(sqs_client)
       expect(Shoryuken.worker_executor).to be(Shoryuken::Worker::InlineExecutor)
+    end
+
+    it 'does not use a queue cached with another client' do
+      sqs_client.stub_responses(:get_queue_attributes, attributes: { 'RedrivePolicy' => '{"maxReceiveCount":3}' })
+      message = described_class.message('body', receive_count: 3)
+      worker = define_worker(auto_delete: true)
+      Shoryuken::Client.queues('emails')
+      earlier_requests = sqs_client.api_requests.size
+
+      described_class.process(worker, message)
+
+      expect(message).to be_deleted
+      expect(message).not_to be_last_receive
+      expect(sqs_client.api_requests.size).to eq(earlier_requests)
+
+      worker.perform_async('after')
+
+      expect(configured_sends).to eq(1)
+    end
+
+    it 'waits for the background sends of the worker, also when it raises' do
+      slow_down_sends
+      worker = define_worker do |_sqs_msg, _body|
+        BackgroundSendJob.perform_later
+        raise 'failed'
+      end
+
+      expect { described_class.process(worker, message) }.to raise_error('failed')
+      BackgroundSendJob.queue_adapter.wait_for_pending_sends(5)
+
+      expect(configured_sends).to eq(0)
+    end
+
+    it 'sets the client back when waiting for the background sends fails' do
+      allow(Shoryuken::ActiveJobRegistration)
+        .to receive(:background_send_adapters).and_invoke(-> { [] }, -> { raise 'wait' })
+
+      expect { described_class.process(define_worker, message) }.to raise_error('wait')
+
+      expect(Shoryuken.sqs_client).to be(sqs_client)
     end
 
     it 'sets the client and the executor back when the worker raises' do
@@ -407,6 +498,46 @@ RSpec.describe Shoryuken::Testing do
       expect(outer.map { |job| job[:message_body] }).to eq(['before', 'from the worker', 'after'])
       expect(message).to be_deleted
       expect(Shoryuken.sqs_client).to be(sqs_client)
+    end
+
+    it 'includes background sends of the block, not those started before it' do
+      slow_down_sends
+      BackgroundSendJob.perform_later
+
+      jobs = described_class.enqueued { BackgroundSendJob.set(wait: 60).perform_later }
+
+      expect(jobs).to contain_exactly(include(queue: 'background', delay_seconds: 60))
+      expect(configured_sends).to eq(1)
+    end
+
+    it 'includes the messages of nested calls from another fiber or thread' do
+      worker = define_worker { |_sqs_msg, body| self.class.perform_async("sent by #{body}") }
+      run = ->(name) { described_class.process(worker, described_class.message(name)) }
+
+      jobs = described_class.enqueued do
+        Fiber.new { run.call('fiber') }.resume
+        Enumerator.new { |yielder| yielder << run.call('enumerator') }.next
+        thread = Thread.new { run.call('thread') }
+        thread.join(5) || thread.kill
+      end
+
+      expect(jobs.map { |job| job[:message_body] }).to eq(['sent by fiber', 'sent by enumerator', 'sent by thread'])
+    end
+
+    it 'stubs the client again for a thread started in an earlier call' do
+      worker = define_worker
+      release = Thread::Queue.new
+      thread = nil
+      described_class.enqueued do
+        thread = Thread.new do
+          release.pop(timeout: 5)
+          described_class.enqueued { worker.perform_async('late') }
+        end
+      end
+      release << true
+
+      expect(thread.value).to contain_exactly(include(message_body: 'late'))
+      expect(sqs_client.api_requests).to be_empty
     end
 
     it 'keeps the messages of parallel tests apart' do

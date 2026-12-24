@@ -8,7 +8,6 @@
     `#visibility_timeout` tell what the worker and the middleware did to it
   - `Shoryuken::Testing.enqueued { MyWorker.perform_in(60, body) }` returns the messages the block sent, with their
     `:queue` and `:delay_seconds`
-  - `Worker::InlineExecutor` still runs `perform` without middleware and ignores the `perform_in` delay
 
 - Fix: `Queue` builds the right URL for a queue ARN in the China partition (`arn:aws-cn:sqs:...`) and the isolated AWS regions, instead of a host without the `.cn` suffix
 

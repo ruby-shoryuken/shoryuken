@@ -38,6 +38,13 @@ module Shoryuken
         requests(:change_message_visibility, :change_message_visibility_batch).last&.fetch(:visibility_timeout)
       end
 
+      # The stubbed queues have no redrive policy, so a message never reaches its last receive
+      #
+      # @return [Boolean] always false
+      def last_receive?
+        false
+      end
+
       private
 
       # Returns the parameters of the SQS requests made for this message

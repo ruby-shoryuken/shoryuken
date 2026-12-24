@@ -1,6 +1,5 @@
 # frozen_string_literal: true
 
-require 'monitor'
 require 'securerandom'
 require 'shoryuken'
 require_relative 'testing/message'
@@ -24,8 +23,12 @@ module Shoryuken
   # ({Message#last_receive?} is always false) and SQS clients the worker builds itself. Every queue has a visibility
   # timeout of 30 seconds, and a queue is FIFO when its name ends with `.fifo`.
   #
-  # Only one thread at a time runs {.process} or {.enqueued}; the others wait for it. Do not wait inside an {.enqueued}
-  # block for another thread that calls them.
+  # Both wait for the pending sends of `ShoryukenConcurrentSendAdapter`. Any other thread that sends messages must finish
+  # before the call returns: a later send uses the configured SQS client.
+  #
+  # Parallel tests take turns: a call waits until the one of another test returns. Calls inside an {.enqueued} block, also
+  # from a thread or fiber started in it, belong to that block. Do not wait in the block for a thread or fiber started
+  # before it that calls the helpers.
   #
   # @example RSpec
   #   require 'shoryuken/testing'
@@ -64,9 +67,13 @@ module Shoryuken
     QUEUE_ATTRIBUTES = { Queue::VISIBILITY_TIMEOUT_ATTR => '30' }.freeze
 
     # Makes parallel tests take turns: the SQS client and the worker executor are global
-    MONITOR = Monitor.new
+    MUTEX = Mutex.new
 
-    private_constant :QUEUE_ATTRIBUTES, :MONITOR, :Processor
+    # Fiber storage key of the stubbed client. Threads and fibers inherit the storage, so a nested call finds the client
+    # there, while a lock belongs to a single fiber
+    STORAGE_KEY = :shoryuken_testing_client
+
+    private_constant :QUEUE_ATTRIBUTES, :MUTEX, :STORAGE_KEY, :Processor
 
     class << self
       # Builds a message as a worker receives it from SQS. Build a new one for each {.process} call
@@ -88,7 +95,7 @@ module Shoryuken
             message_id: SecureRandom.uuid,
             receipt_handle: SecureRandom.uuid,
             body: body.is_a?(Hash) ? JSON.dump(body) : body,
-            attributes: { 'ApproximateReceiveCount' => receive_count.to_s }.merge(attributes),
+            attributes: { 'ApproximateReceiveCount' => receive_count.to_s }.merge(attributes.transform_keys(&:to_s)),
             message_attributes: message_attributes.to_h do |name, value|
               [name.to_s, Aws::SQS::Types::MessageAttributeValue.new(**value)]
             end
@@ -139,6 +146,7 @@ module Shoryuken
         with_stubbed_sqs do |client|
           earlier_requests = client.api_requests.size
           yield
+          wait_for_background_sends
           sent_messages(client.api_requests.drop(earlier_requests))
         end
       end
@@ -146,29 +154,45 @@ module Shoryuken
       private
 
       # Runs the block with the stubbed SQS client and the default worker executor. A nested call uses the client of
-      # the outer one, so the outer {.enqueued} also sees the messages sent in it
+      # the outer one, so the outer {.enqueued} also sees the messages sent in it. Sends already pending finish first, with
+      # the client they were made for
       #
       # @yieldparam client [Aws::SQS::Client] the stubbed client
       # @return [Object] the result of the block
       def with_stubbed_sqs
-        MONITOR.synchronize do
-          return yield(@client) if @client
+        wait_for_background_sends
 
+        client = Fiber[STORAGE_KEY]
+        # A thread or fiber can outlive the call it was started in, and then holds a client no longer in use
+        return yield(client) if client&.equal?(@client)
+
+        MUTEX.synchronize do
           # Shoryuken.sqs_client would build a client here when none is set, which fails without a region
           previous_client = Shoryuken.shoryuken_options.instance_variable_get(:@sqs_client)
           previous_executor = Shoryuken.worker_executor
 
           begin
-            @client = stubbed_client
+            @client = Fiber[STORAGE_KEY] = stubbed_client
             Client.sqs = @client
             Shoryuken.worker_executor = Worker::DefaultExecutor
             yield(@client)
           ensure
-            @client = nil
-            Client.sqs = previous_client
-            Shoryuken.worker_executor = previous_executor
+            begin
+              wait_for_background_sends
+            ensure
+              @client = Fiber[STORAGE_KEY] = nil
+              Client.sqs = previous_client
+              Shoryuken.worker_executor = previous_executor
+            end
           end
         end
+      end
+
+      # Waits for the Active Job messages that are being sent on other threads
+      #
+      # @return [void]
+      def wait_for_background_sends
+        ActiveJobRegistration.background_send_adapters.each(&:wait_for_pending_sends)
       end
 
       # Builds an SQS client that makes no request, where every queue exists and every send succeeds
