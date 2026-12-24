@@ -66,7 +66,7 @@ RSpec.describe Shoryuken::Manager do
   end
 
   describe '#await_dispatching_in_progress' do
-    it 'returns for repeated graceful stops (e.g. TSTP followed by USR1)' do
+    it 'returns for repeated graceful stops' do
       subject.stop_new_dispatching
       # The dispatch loop observes the stop flag and releases all waiters
       subject.start

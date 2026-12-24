@@ -399,7 +399,7 @@
 
 - Fix: `Launcher#stop` and `Launcher#stop!` do nothing once a stop has completed
   - A second call ran the whole shutdown sequence again, so `shutdown` and `stopped` handlers (and the
-    `stop_callback`) ran twice, for example on a TERM, INT or USR1 after a TSTP
+    `stop_callback`) ran twice
 
 - Fix: Enqueueing the same ActiveJob job instance again sends its current arguments
   - The second `enqueue` (or `perform_all_later`) resent the previous send's body, delay and generated FIFO

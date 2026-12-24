@@ -26,21 +26,21 @@ with_queue_and_dir do |queue, dir|
     end
   RUBY
 
-  %w[TSTP USR1].each do |graceful_signal|
+  %w[TSTP USR1].each do |first_signal|
     started_at = nil
     signal_sent_at = nil
     term_sent_at = nil
     status, output = run_shoryuken_until('-q', queue, '-t', '3', '-r', boot_file, signal: 'TERM') do |log, pid|
       now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       started_at ||= now if log.include?('lifecycle event: startup')
-      signal_sent_at ||= started_at && now - started_at > 1 && Process.kill(graceful_signal, pid) && now
+      signal_sent_at ||= started_at && now - started_at > 1 && Process.kill(first_signal, pid) && now
       term_sent_at = now if signal_sent_at && log.include?('lifecycle event: quiet') && now - signal_sent_at > 1
       term_sent_at
     end
     elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - term_sent_at
 
     assert(status.success?, "the process must exit with status 0, got #{status.inspect}: #{output}")
-    assert_includes(output, "Received #{graceful_signal}", "got: #{output}")
+    assert_includes(output, "Received #{first_signal}", "got: #{output}")
     assert_includes(output, 'Received TERM, will shutdown', "got: #{output}")
     assert(elapsed < 8, "TERM must stop the process within the timeout, took #{elapsed.round(2)} s: #{output}")
 
