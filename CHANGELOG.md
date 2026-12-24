@@ -83,6 +83,9 @@
   - `-D N` as the first argument runs `start` with that delay; Thor took a leading `-D` for `help`
   - An argument after `--` is never an option value: Thor gave it to an option left without one (`start -q a -- b`
     processed the queues `a` and `b`, `start -L -- x` logged to `x`)
+  - A queue name after `--` that is `-` plus letters reaches the queue: Thor split it into switches when at least
+    one letter was a short option of the command and the command failed with a usage error; `sqs purge -- -queue`
+    failed because of `-e` and now purges the queue
 
 - Enhancement: `Shoryuken.configure` yields the options in every process, `shoryuken start` included: the block form
   next to `configure_server` and `configure_client` for settings that both the server and the processes that send
