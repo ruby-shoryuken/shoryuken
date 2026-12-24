@@ -16,7 +16,9 @@ RSpec.describe Shoryuken::Testing do
   let(:calls) { [] }
   let(:message) { described_class.message('body') }
   let(:sqs_client) do
-    Aws::SQS::Client.new(stub_responses: { get_queue_url: { queue_url: 'https://sqs.us-east-1.amazonaws.com/1/configured' } })
+    Aws::SQS::Client.new(
+      stub_responses: { get_queue_url: { queue_url: 'https://sqs.us-east-1.amazonaws.com/123456789012/emails' } }
+    )
   end
 
   # A new class per example: a worker keeps the middleware chain of its first use
@@ -541,6 +543,7 @@ RSpec.describe Shoryuken::Testing do
     end
 
     it 'keeps the messages of parallel tests apart' do
+      recorder = calls
       worker = define_worker
       entered = Thread::Queue.new
       release = Thread::Queue.new
@@ -550,16 +553,23 @@ RSpec.describe Shoryuken::Testing do
           entered << true
           release.pop(timeout: 5)
           worker.perform_async('first')
+          recorder << :first
         end
       end
       entered.pop(timeout: 5)
-      second = Thread.new { described_class.enqueued { worker.perform_async('second') } }
+      second = Thread.new do
+        described_class.enqueued do
+          worker.perform_async('second')
+          recorder << :second
+        end
+      end
       deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 5
       Thread.pass until second.stop? || Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
       release << true
 
       expect(first.value).to contain_exactly(include(message_body: 'first'))
       expect(second.value).to contain_exactly(include(message_body: 'second'))
+      expect(calls).to eq(%i[first second])
       expect(Shoryuken.sqs_client).to be(sqs_client)
     end
   end

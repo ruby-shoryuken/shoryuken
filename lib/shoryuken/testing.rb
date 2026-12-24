@@ -162,9 +162,8 @@ module Shoryuken
       def with_stubbed_sqs
         wait_for_background_sends
 
-        client = Fiber[STORAGE_KEY]
         # A thread or fiber can outlive the call it was started in, and then holds a client no longer in use
-        return yield(client) if client&.equal?(@client)
+        return yield(@client) if @client && Fiber[STORAGE_KEY].equal?(@client)
 
         MUTEX.synchronize do
           # Shoryuken.sqs_client would build a client here when none is set, which fails without a region
