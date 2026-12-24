@@ -23,8 +23,9 @@ module Shoryuken
   # ({Message#last_receive?} is always false) and SQS clients the worker builds itself. Every queue has a visibility
   # timeout of 30 seconds, and a queue is FIFO when its name ends with `.fifo`.
   #
-  # Both wait for the pending sends of `ShoryukenConcurrentSendAdapter`. Any other thread that sends messages must finish
-  # before the call returns: a later send uses the configured SQS client.
+  # Both wait for the pending sends of each `ShoryukenConcurrentSendAdapter` set on a job class when the call ends, so do
+  # not replace such an adapter during the call. Any other thread that sends messages must finish before the call returns:
+  # a later send uses the configured SQS client.
   #
   # Parallel tests take turns: a call waits until the one of another test returns. Calls inside an {.enqueued} block, also
   # from a thread or fiber started in it, belong to that block. Do not wait in the block for a thread or fiber started

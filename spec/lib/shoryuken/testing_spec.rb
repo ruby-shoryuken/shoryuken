@@ -526,7 +526,7 @@ RSpec.describe Shoryuken::Testing do
       expect(jobs.map { |job| job[:message_body] }).to eq(['sent by fiber', 'sent by enumerator', 'sent by thread'])
     end
 
-    it 'stubs the client again for a thread started in an earlier call' do
+    it 'does not count a thread started in an earlier call as part of the current one' do
       worker = define_worker
       release = Thread::Queue.new
       thread = nil
@@ -536,8 +536,15 @@ RSpec.describe Shoryuken::Testing do
           described_class.enqueued { worker.perform_async('late') }
         end
       end
-      release << true
 
+      jobs = described_class.enqueued do
+        release << true
+        # Time to send, if the thread did not wait for this call
+        thread.join(0.3)
+        worker.perform_async('current')
+      end
+
+      expect(jobs).to contain_exactly(include(message_body: 'current'))
       expect(thread.value).to contain_exactly(include(message_body: 'late'))
       expect(sqs_client.api_requests).to be_empty
     end
