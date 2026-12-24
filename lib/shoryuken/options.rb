@@ -90,7 +90,7 @@ module Shoryuken
     #
     # @param group [String] the name of the group
     # @param concurrency [Integer, nil] the number of concurrent workers for the group
-    # @param delay [Float, nil] the delay between polling cycles
+    # @param delay [Float, nil] the number of seconds to pause a queue after an empty receive
     # @param polling_strategy [Class, String, nil] the polling strategy class for the group
     # @return [Hash] the group configuration
     # @raise [Errors::InvalidPollingStrategyError] if polling_strategy is not a Class, String, or nil
