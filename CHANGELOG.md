@@ -1,5 +1,11 @@
 ## [Unreleased]
 
+- Breaking: a repeated `-q`/`--queues` appends to the queue list instead of replacing it
+  - `shoryuken start -q a -q b` now also processes the queues of the earlier `-q`: they were dropped and their
+    messages stayed in SQS
+  - `shoryuken check -q a -q b` now validates the queues of every `-q`: a queue that does not exist in an earlier
+    `-q` made `check` print `Configuration OK` and exit 0, now it reports the queue and exits 1
+
 - Breaking: TSTP quiets `shoryuken start` instead of doing a graceful stop: it stops fetching and keeps the process and
   its busy workers running until TERM, INT or USR1 does the full stop
   - TSTP fires only the `quiet` event. `stop_callback` and the `shutdown` and `stopped` events, which ran on TSTP,
