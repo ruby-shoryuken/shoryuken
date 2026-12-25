@@ -1,5 +1,18 @@
 ## [Unreleased]
 
+- Breaking: TSTP quiets `shoryuken start` instead of doing a graceful stop: it stops fetching and keeps the process and
+  its busy workers running until TERM, INT or USR1 does the full stop
+  - TSTP fires only the `quiet` event. `stop_callback` and the `shutdown` and `stopped` events, which ran on TSTP,
+    now run on the signal that follows; `quiet` does not fire again
+  - A TERM, INT or USR1 handled before the quiet has begun, for example one sent together with TSTP, stops the
+    process as it does without a TSTP; TERM and INT then fire no `quiet` event
+  - Busy workers run on without a limit; they were killed after `timeout`
+  - Messages returned by a receive in progress when TSTP arrives are made visible again at once; they were processed
+  - `Shoryuken.healthy?` stays `true` after TSTP; it was `false`
+  - The ActiveJob adapters' `stopping?` stays `false` after TSTP, so a continuable job runs on; it stopped at its next
+    checkpoint
+  - `Launcher#quiet` does the same in a process that runs its own launcher
+
 - Fix: `Queue` builds the right URL for a queue ARN in the China partition (`arn:aws-cn:sqs:...`) and the isolated AWS regions, instead of a host without the `.cn` suffix
 
 - Fix: a failed `GetQueueAttributes` request for the queue's visibility timeout no longer fails the job
@@ -194,7 +207,7 @@
   instance (`worker.singleton_class.shoryuken_options_hash = ...`), as with Rails `class_attribute`
   - It returned the class options
 
-- Fix: A TERM or INT sent during the graceful stop of a TSTP or USR1 stops the process within `timeout`, plus,
+- Fix: A TERM or INT sent during the graceful stop of a USR1 stops the process within `timeout`, plus,
   when busy workers are killed, up to 1 s and the requests that make their messages visible again
   - It waited for the graceful stop to end first, which waits for an in-flight long poll (up to `wait_time_seconds`)
     outside `timeout`
@@ -221,7 +234,7 @@
   `Killing 2 busy workers after the 8s shutdown timeout`
   - It logged nothing: a killed job has a `started at` line but no `completed in` or `failed in` line
 
-- Fix: A shutdown that kills workers still busy after `timeout` (TERM, INT, USR1, TSTP or `Launcher#stop!`) makes
+- Fix: A shutdown that kills workers still busy after `timeout` (TERM, INT, USR1 or `Launcher#stop!`) makes
   their messages visible again at once
   - They stayed in flight until the queue's visibility timeout ran out
   - A worker that still runs after the kill (masked interrupts, a blocking call) keeps its message in flight, and the
@@ -389,10 +402,9 @@
   - The falsy result was not cached, so the parser ran three times per message (log context, server middleware and
     `perform`); a parser with side effects (metrics, decryption, a payload fetch) repeated them
 
-- Fix: TERM, INT or USR1 after a completed TSTP stop no longer fires the lifecycle events again
-  - The second signal ran the whole shutdown sequence again, so `shutdown` and `stopped` handlers (and the
+- Fix: `Launcher#stop` and `Launcher#stop!` do nothing once a stop has completed
+  - A second call ran the whole shutdown sequence again, so `shutdown` and `stopped` handlers (and the
     `stop_callback`) ran twice
-  - `Launcher#stop` and `Launcher#stop!` now do nothing once a stop has completed; the process still exits
 
 - Fix: Enqueueing the same ActiveJob job instance again sends its current arguments
   - The second `enqueue` (or `perform_all_later`) resent the previous send's body, delay and generated FIFO

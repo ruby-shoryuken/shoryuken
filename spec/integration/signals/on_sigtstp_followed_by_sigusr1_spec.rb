@@ -1,7 +1,8 @@
 # frozen_string_literal: true
 
-# This spec tests that a USR1 sent after the graceful stop of a TSTP has ended exits `shoryuken start` with status 0,
-# and that the second signal does not run the shutdown sequence again.
+# This spec tests that a USR1 sent after a TSTP stops `shoryuken start` gracefully and exits with status 0.
+#
+# TSTP fires quiet, and USR1 fires shutdown and stopped without firing quiet again.
 
 setup_sqs
 
@@ -24,12 +25,15 @@ with_queue_and_dir do |queue, dir|
   tstp_sent = false
   status, output = run_shoryuken_until('-q', queue, '-r', boot_file, signal: 'USR1', timeout: 10) do |log, pid|
     tstp_sent ||= log.include?('lifecycle event: startup') && Process.kill('TSTP', pid)
-    log.include?('lifecycle event: stopped')
+    log.include?('lifecycle event: quiet')
   end
 
   assert(status.success?, "the process must exit with status 0, got #{status.inspect}: #{output}")
-  assert_includes(output, 'Received USR1, will soft shutdown', "got: #{output}")
 
-  events = output.scan(/lifecycle event: (\w+)/).flatten
-  assert_equal(%w[startup quiet shutdown stopped], events, "every lifecycle event must fire once, got: #{output}")
+  sequence = output.scan(/lifecycle event: (\w+)|(Received USR1)/).map(&:compact).flatten
+  assert_equal(
+    ['startup', 'quiet', 'Received USR1', 'shutdown', 'stopped'],
+    sequence,
+    "only USR1 must stop the process, and every lifecycle event must fire once, got: #{output}"
+  )
 end
