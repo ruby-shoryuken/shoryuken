@@ -394,7 +394,7 @@ module Shoryuken
             end
           when :array
             parser.on(*switches, "#{long} VALUE") do |value|
-              # A repeated switch appends to the list: only the first one starts it
+              # A repeated switch appends to the list: only the first one starts it when none is set
               set.call([]) if options[option.name].nil?
               # Thor took `-1` for an unknown switch, not a value
               next state[:unknown] << value if given(long, value).start_with?('-')

@@ -3,8 +3,9 @@
 # This spec tests that a repeated `-q`/`--queues` adds to the queue list instead of replacing it.
 #
 # `shoryuken start -q a -q b` processes messages from both queues, `-q a,3 -q b,1` keeps the weight of every
-# `-q`, and `-q a b -q c` processes all three queues. `shoryuken check` validates the queues of every `-q`: a
-# queue that does not exist in an earlier `-q` fails the check with status 1.
+# `-q`, and `-q a b -q c` processes all three queues. A queue of an earlier `-q` is validated like the rest:
+# `shoryuken check` fails with status 1 when such a queue does not exist or has no worker, and `shoryuken start`
+# exits 1 when such a queue does not exist.
 #
 # It used to keep only the queues of the last `-q`: messages in the earlier queues stayed in SQS and `check`
 # passed without seeing them.
@@ -109,6 +110,20 @@ with_queue_and_dir do |first, dir|
   end
 end
 
+# --- start: a missing queue in an earlier -q stops the boot ---
+with_queue_and_dir do |queue, dir|
+  missing = DT.uuid
+  boot_file = write_worker(File.join(dir, 'worker.rb'), 'MissingBootWorker', queue, File.join(dir, 'processed'))
+
+  status, output = run_shoryuken_until_exit('-r', boot_file, '-q', missing, '-q', queue)
+  assert_equal(1, status.exitstatus, "a missing queue in an earlier -q must exit 1, got: #{output}")
+  assert_includes(
+    output,
+    "The specified queue(s) #{missing} do not exist",
+    "the missing queue must be named, got: #{output}"
+  )
+end
+
 # --- check: a repeated -q validates the queues of every -q ---
 with_queue_and_dir do |first, dir|
   with_queue_and_dir do |second, _|
@@ -136,5 +151,11 @@ with_queue_and_dir do |first, dir|
     assert_equal(1, status.exitstatus, "a missing queue in an earlier -q must exit 1, got: #{output}")
     assert_includes(output, "The specified queue(s) #{missing} do not exist", "got: #{output}")
     refute(output.include?('.rb:'), "a missing queue must not print a backtrace, got: #{output}")
+
+    with_queue_and_dir do |no_worker, _|
+      status, output = run_shoryuken_command_until_exit('check', '-r', worker_file, '-q', no_worker, '-q', first)
+      assert_equal(1, status.exitstatus, "a queue without a worker in an earlier -q must exit 1, got: #{output}")
+      assert_includes(output, "[FAIL] No worker supplied for #{no_worker}", "got: #{output}")
+    end
   end
 end
