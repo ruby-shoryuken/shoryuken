@@ -31,6 +31,9 @@ fifo_queue_mock.define_singleton_method(:fifo?) { true }
 fifo_queue_mock.define_singleton_method(:name) { 'fifo_opt_out.fifo' }
 
 captured = nil
+# The adapter asks the queue for the parameters it will send (Queue#send_message_parameters);
+# this mock sends exactly what it is given, so it passes them through.
+fifo_queue_mock.define_singleton_method(:send_message_parameters) { |params| params }
 fifo_queue_mock.define_singleton_method(:send_message) { |params| captured = params }
 
 Shoryuken::Client.define_singleton_method(:queues) { |_queue_name = nil| fifo_queue_mock }

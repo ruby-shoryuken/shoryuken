@@ -34,6 +34,14 @@
   - Only `Aws::SQS::Errors::ServiceError` and `Seahorse::Client::NetworkingError` are caught; any other error
     from the lookup still fails the job
 
+- Fix: `Shoryuken::Queue#send_message` and `#send_messages` no longer change the options Hash or the batch entries
+  the caller passes in
+  - On a FIFO queue the generated `message_deduplication_id` was written into the caller's Hash, so reusing that Hash
+    with a new body kept the first message's dedup id and SQS silently dropped the next message
+  - A frozen options Hash no longer raises `FrozenError`
+  - Adds `Shoryuken::Queue#send_message_parameters`, which returns the parameters `#send_message` sends, so the
+    ActiveJob adapter keeps leaving them on the job
+
 - Fix: `Shoryuken::Logging.logger=` set after `Shoryuken.logger` was read now takes effect
   - `shoryuken -v` reads `Shoryuken.logger` to set the log level before `-r` files load; a logger set in a `-r`
     file was ignored and the server kept logging to stdout
