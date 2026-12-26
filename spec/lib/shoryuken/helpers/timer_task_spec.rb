@@ -396,7 +396,8 @@ RSpec.describe Shoryuken::Helpers::TimerTask do
       timer.instance_variable_set(:@killed, true)
       sleep(0.05)
       callers = 3.times.map { Thread.new { timer.kill } }
-      Thread.pass until callers.all? { |t| t.status == 'sleep' }
+      Thread.pass until callers.all? { |t| t.status == 'sleep' || !t.alive? }
+      expect(callers).to all(be_alive)
       timer_thread.kill
       mutex.unlock
 
