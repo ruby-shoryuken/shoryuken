@@ -14,6 +14,8 @@ require 'yaml'
 loader = Zeitwerk::Loader.for_gem
 # for_gem roots the loader at the path this file was loaded by; __dir__ resolves symlinks.
 loader.ignore("#{File.dirname(__FILE__)}/active_job")
+# Opt-in with require 'shoryuken/testing', so neither autoloading nor eager loading brings it into an application
+loader.ignore("#{File.dirname(__FILE__)}/shoryuken/testing.rb", "#{File.dirname(__FILE__)}/shoryuken/testing")
 loader.setup
 
 # Shoryuken is a super efficient AWS SQS thread based message processor.

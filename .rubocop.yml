@@ -110,6 +110,11 @@ Lint/RescueException:
     - 'lib/shoryuken/manager.rb'
     - 'lib/shoryuken/processor.rb'
 
+# The queue the parent constructor needs is known only when the message is processed
+Lint/MissingSuper:
+  Exclude:
+    - 'lib/shoryuken/testing/message.rb'
+
 Lint/ConstantDefinitionInBlock:
   Exclude:
     - 'spec/lib/shoryuken/processor_spec.rb'

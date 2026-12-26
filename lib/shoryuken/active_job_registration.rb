@@ -19,6 +19,20 @@ module Shoryuken
           'active_job/queue_adapters/shoryuken_concurrent_send_adapter'
         )
       end
+
+      # Returns the adapters that send in the background and can wait for it (i.e. ShoryukenConcurrentSendAdapter), of
+      # every loaded job class, including adapters set on a single job class
+      #
+      # @return [Array<#wait_for_pending_sends>] the adapters, none when ActiveJob::Base is not loaded
+      def background_send_adapters
+        # defined? is true for a pending autoload, and naming the constant would load Active Job
+        return [] if !defined?(::ActiveJob::Base) || ::ActiveJob.autoload?(:Base)
+
+        [::ActiveJob::Base, *::ActiveJob::Base.descendants]
+          .map(&:queue_adapter)
+          .uniq
+          .select { |adapter| adapter.respond_to?(:wait_for_pending_sends) }
+      end
     end
   end
 end
