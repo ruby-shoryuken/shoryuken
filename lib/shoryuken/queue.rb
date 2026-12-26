@@ -110,6 +110,8 @@ module Shoryuken
 
     # Sends a single message to the queue
     #
+    # The options Hash is not modified.
+    #
     # @param options [Hash, String] message options or message body string
     # @option options [String] :message_body the message body
     # @option options [Integer] :delay_seconds delay before message becomes visible
@@ -118,23 +120,36 @@ module Shoryuken
     # @option options [String] :message_deduplication_id FIFO queue deduplication ID
     # @return [Aws::SQS::Types::SendMessageResult] the send result
     def send_message(options)
-      options = sanitize_message!(options).merge(queue_url: url)
+      options = sanitize_message(options).merge(queue_url: url)
 
       Shoryuken.client_middleware.invoke(options) do
         client.send_message(options)
       end
     end
 
+    # Returns the parameters {#send_message} will send for these options: the JSON-encoded body and the FIFO
+    # attributes it generates, without modifying the options Hash
+    #
+    # The ActiveJob adapter uses this to leave the sent parameters on the job, its shipped
+    # sqs_send_message_parameters contract, now that {#send_message} no longer writes them into the caller's Hash.
+    #
+    # @param options [Hash, String] message options or body string
+    # @option options [String, Hash] :message_body the message body
+    # @return [Hash] the parameters {#send_message} sends
+    def send_message_parameters(options)
+      sanitize_message(options)
+    end
+
     # Sends multiple messages to the queue in batch
     #
     # The client middleware runs for each entry on its own, before the batch request. An entry whose middleware does not
-    # yield is left out of the batch.
+    # yield is left out of the batch. The options Hash and its entries are not modified.
     #
     # @param options [Hash, Array] batch options or array of message bodies/hashes
     # @option options [Array<Hash>] :entries message entries to send
     # @return [Aws::SQS::Types::SendMessageBatchResult] the batch send result
     def send_messages(options)
-      options = sanitize_messages!(options)
+      options = sanitize_messages(options)
 
       response = if Shoryuken.client_middleware.entries.empty?
                    client.send_message_batch(options.merge(queue_url: url))
@@ -373,21 +388,21 @@ module Shoryuken
 
     # Sanitizes a batch of messages, converting to proper format
     #
+    # Works on copies when it writes: neither the options Hash nor its entries are modified.
+    #
     # @param options [Hash, Array] batch options or array of messages
     # @option options [Array<Hash>] :entries message entries
     # @return [Hash] the sanitized options with entries key
-    def sanitize_messages!(options)
+    def sanitize_messages(options)
       if options.is_a?(Array)
         entries = options.map.with_index do |m, index|
-          { id: index.to_s }.merge(m.is_a?(Hash) ? m : { message_body: m })
+          sanitize_message!({ id: index.to_s }.merge(m.is_a?(Hash) ? m : { message_body: m }))
         end
 
-        options = { entries: entries }
+        { entries: entries }
+      else
+        options.merge(entries: options[:entries].map { |entry| sanitize_message(entry) })
       end
-
-      options[:entries].each(&method(:sanitize_message!))
-
-      options
     end
 
     # Adds FIFO attributes to message options if needed
@@ -414,15 +429,31 @@ module Shoryuken
 
     # Sanitizes a single message, converting body to JSON if needed
     #
+    # Works on a copy when it writes: callers may reuse the Hash across sends, and writing the FIFO attributes or
+    # the JSON-encoded body into theirs would make a later send reuse the first message's dedup id, so SQS drops
+    # it as a duplicate. When nothing is written the caller's Hash is returned unchanged.
+    #
     # @param options [Hash, String] message options or body string
     # @option options [String, Hash] :message_body the message body
     # @return [Hash] the sanitized message options
-    def sanitize_message!(options)
-      options = { message_body: options } if options.is_a?(String)
+    def sanitize_message(options)
+      return sanitize_message!({ message_body: options }) if options.is_a?(String)
 
-      if (body = options[:message_body]).is_a?(Hash)
-        options[:message_body] = JSON.dump(body)
-      end
+      # A Hash body is always rewritten and a FIFO queue may add attributes; a standard queue with a String body
+      # writes nothing, so that path can send the caller's own Hash.
+      options = options.dup if options[:message_body].is_a?(Hash) || fifo?
+
+      sanitize_message!(options)
+    end
+
+    # Sanitizes a message options Hash in place; only for Hashes the caller cannot see (built or copied here)
+    #
+    # @param options [Hash] the message options
+    # @option options [String, Hash] :message_body the message body
+    # @return [Hash] the same Hash, sanitized
+    def sanitize_message!(options)
+      body = options[:message_body]
+      options[:message_body] = JSON.dump(body) if body.is_a?(Hash)
 
       add_fifo_attributes!(options)
 

@@ -181,6 +181,30 @@ RSpec.describe Shoryuken::Queue do
       subject.send_message('msg1')
     end
 
+    it 'does not change the caller Hash' do
+      options = { message_body: 'msg1' }
+      allow(sqs).to receive(:send_message)
+
+      subject.send_message(options)
+
+      expect(options).to eq(message_body: 'msg1')
+    end
+
+    it 'does not change the caller Hash when the body is a Hash' do
+      options = { message_body: { 'a' => 1 } }
+      allow(sqs).to receive(:send_message)
+
+      subject.send_message(options)
+
+      expect(options).to eq(message_body: { 'a' => 1 })
+    end
+
+    it 'accepts a frozen Hash' do
+      expect(sqs).to receive(:send_message).with(hash_including(message_body: '{"a":1}'))
+
+      subject.send_message({ message_body: { 'a' => 1 } }.freeze)
+    end
+
     context 'when a client middleware' do
       let(:client_middleware) do
         Class.new do
@@ -228,6 +252,42 @@ RSpec.describe Shoryuken::Queue do
         subject.send_message(message_body: 'msg1')
       end
 
+      it 'adds the FIFO attributes to a String body' do
+        expect(sqs).to receive(:send_message) do |arg|
+          expect(arg[:message_group_id]).to eq described_class::MESSAGE_GROUP_ID
+          expect(arg[:message_deduplication_id]).to be
+        end
+
+        subject.send_message('msg1')
+      end
+
+      it 'does not change the caller Hash' do
+        options = { message_body: 'msg1' }
+        allow(sqs).to receive(:send_message)
+
+        subject.send_message(options)
+
+        expect(options).to eq(message_body: 'msg1')
+      end
+
+      it 'generates a new dedup id when the same Hash is reused with a new body' do
+        options = { message_body: 'msg1' }
+        dedup_ids = []
+        allow(sqs).to receive(:send_message) { |params| dedup_ids << params[:message_deduplication_id] }
+
+        subject.send_message(options)
+        options[:message_body] = 'msg2'
+        subject.send_message(options)
+
+        expect(dedup_ids.uniq.size).to eq(2)
+      end
+
+      it 'accepts a frozen Hash' do
+        expect(sqs).to receive(:send_message).with(hash_including(message_group_id: described_class::MESSAGE_GROUP_ID))
+
+        subject.send_message({ message_body: 'msg1' }.freeze)
+      end
+
       context 'and Shoryuken.fifo_message_deduplication is disabled' do
         before { Shoryuken.fifo_message_deduplication = false }
 
@@ -272,6 +332,32 @@ RSpec.describe Shoryuken::Queue do
           { message_body: 'msg2', delay_seconds: 1, message_attributes: { attr: 'attr2' } }
         ]
       )
+    end
+
+    it 'does not change the caller entries' do
+      options = { entries: [{ id: '0', message_body: 'msg1' }] }
+      allow(sqs).to receive(:send_message_batch)
+
+      subject.send_messages(options)
+
+      expect(options).to eq(entries: [{ id: '0', message_body: 'msg1' }])
+    end
+
+    it 'does not change the caller entries when a body is a Hash' do
+      options = { entries: [{ id: '0', message_body: { 'a' => 1 } }] }
+      allow(sqs).to receive(:send_message_batch)
+
+      subject.send_messages(options)
+
+      expect(options).to eq(entries: [{ id: '0', message_body: { 'a' => 1 } }])
+    end
+
+    it 'JSON-encodes a Hash body in a batch entry' do
+      expect(sqs).to receive(:send_message_batch).with(
+        hash_including(entries: [{ id: '0', message_body: '{"a":1}' }])
+      )
+
+      subject.send_messages(entries: [{ id: '0', message_body: { 'a' => 1 } }])
     end
 
     context 'when a client middleware' do
@@ -475,6 +561,26 @@ RSpec.describe Shoryuken::Queue do
     context 'when FIFO' do
       before do
         allow(subject).to receive(:fifo?).and_return(true)
+      end
+
+      it 'does not change the caller entries' do
+        options = { entries: [{ id: '0', message_body: 'msg1' }] }
+        allow(sqs).to receive(:send_message_batch)
+
+        subject.send_messages(options)
+
+        expect(options).to eq(entries: [{ id: '0', message_body: 'msg1' }])
+      end
+
+      it 'adds the FIFO attributes to Hash-form entries' do
+        expect(sqs).to receive(:send_message_batch) do |arg|
+          first_entry = arg[:entries].first
+
+          expect(first_entry[:message_group_id]).to eq described_class::MESSAGE_GROUP_ID
+          expect(first_entry[:message_deduplication_id]).to eq Digest::SHA256.hexdigest('msg1')
+        end
+
+        subject.send_messages(entries: [{ id: '0', message_body: 'msg1' }])
       end
 
       context 'and message_group_id and message_deduplication_id are absent' do

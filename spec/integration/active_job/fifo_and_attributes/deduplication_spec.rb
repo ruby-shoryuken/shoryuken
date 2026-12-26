@@ -28,6 +28,9 @@ fifo_queue_mock.define_singleton_method(:fifo?) { true }
 fifo_queue_mock.define_singleton_method(:name) { 'test_fifo.fifo' }
 
 captured_params = nil
+# The adapter asks the queue for the parameters it will send (Queue#send_message_parameters);
+# this mock sends exactly what it is given, so it passes them through.
+fifo_queue_mock.define_singleton_method(:send_message_parameters) { |params| params }
 fifo_queue_mock.define_singleton_method(:send_message) do |params|
   captured_params = params
 end
@@ -57,6 +60,7 @@ regular_queue_mock.define_singleton_method(:fifo?) { false }
 regular_queue_mock.define_singleton_method(:name) { 'attributes_test' }
 
 captured_attrs = nil
+regular_queue_mock.define_singleton_method(:send_message_parameters) { |params| params }
 regular_queue_mock.define_singleton_method(:send_message) do |params|
   captured_attrs = params
 end
