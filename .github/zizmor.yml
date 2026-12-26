@@ -1,0 +1,7 @@
+# zizmor configuration (https://docs.zizmor.sh/configuration/).
+rules:
+  # GitHub's self-repository form (`uses: $/...`) is newer than the tooling
+  # around these workflows: actionlint rejects it. Local references keep the
+  # `./` form until it does not.
+  self-repository:
+    disable: true
