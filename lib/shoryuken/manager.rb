@@ -218,7 +218,14 @@ module Shoryuken
 
       fire_event(:dispatch, false, queue_name: queue.name)
 
-      logger.debug { "Ready: #{ready}, Busy: #{busy}, Active Queues: #{@polling_strategy.active_queues}" }
+      Shoryuken.monitor.publish(
+        'manager.dispatch',
+        group: @group,
+        queue: queue.name,
+        ready: ready,
+        busy: busy,
+        active_queues: @polling_strategy.active_queues
+      )
 
       batched_queue?(queue) ? dispatch_batch(queue) : dispatch_single_messages(queue)
     rescue => e
@@ -301,7 +308,12 @@ module Shoryuken
     def assign(queue_name, sqs_msg)
       return false if @quiet.true? || !running?
 
-      logger.debug { "Assigning #{sqs_msg.message_id}" }
+      Shoryuken.monitor.publish(
+        'manager.processor_assigned',
+        group: @group,
+        queue: queue_name,
+        message_id: sqs_msg.message_id
+      )
 
       @in_flight_mutex.synchronize { @in_flight[sqs_msg] = true }
       fire_utilization_update_event
@@ -400,8 +412,21 @@ module Shoryuken
     # @param error [Exception] the exception that occurred
     # @return [void]
     def handle_dispatch_error(error)
+      # Log directly (in addition to the manager.failed event) so a fatal
+      # dispatch/fetch error - which triggers the USR1 process shutdown below in
+      # server mode - is never silent, even when no instrumentation listener is
+      # subscribed.
       logger.error { "Manager failed: #{error.message}" }
       logger.error { error.backtrace.join("\n") } unless error.backtrace.nil?
+
+      Shoryuken.monitor.publish(
+        'manager.failed',
+        group: @group,
+        error: error,
+        error_message: error.message,
+        error_class: error.class.name,
+        backtrace: error.backtrace
+      )
 
       # Stop this manager first so Launcher#healthy? surfaces the failure to
       # whoever is supervising us (the CLI Runner, or an embedding application).
