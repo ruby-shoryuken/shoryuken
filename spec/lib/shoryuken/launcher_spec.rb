@@ -493,7 +493,8 @@ RSpec.describe Shoryuken::Launcher do
         events = Queue.new
         allow(subject).to receive(:fire_event) { |event, *| events << event }
         graceful = Thread.new { subject.stop }
-        Thread.pass until graceful.status == 'sleep'
+        Thread.pass until graceful.status == 'sleep' || !graceful.alive?
+        expect(graceful).to be_alive
 
         subject.stop!
         release << true
@@ -518,7 +519,8 @@ RSpec.describe Shoryuken::Launcher do
         events = Queue.new
         allow(subject).to receive(:fire_event) { |event, *| events << event }
         graceful = Thread.new { subject.stop }
-        Thread.pass until graceful.status == 'sleep'
+        Thread.pass until graceful.status == 'sleep' || !graceful.alive?
+        expect(graceful).to be_alive
 
         forced = Thread.new { subject.stop! }
         Thread.pass until forced.status == 'sleep' || !forced.alive?
@@ -544,7 +546,8 @@ RSpec.describe Shoryuken::Launcher do
         events = Queue.new
         allow(subject).to receive(:fire_event) { |event, *| events << event }
         graceful = Thread.new { subject.stop }
-        Thread.pass until graceful.status == 'sleep'
+        Thread.pass until graceful.status == 'sleep' || !graceful.alive?
+        expect(graceful).to be_alive
 
         forced = Thread.new { subject.stop! }
         Thread.pass until forced.status == 'sleep' || !forced.alive?
