@@ -34,6 +34,11 @@
   - Only `Aws::SQS::Errors::ServiceError` and `Seahorse::Client::NetworkingError` are caught; any other error
     from the lookup still fails the job
 
+- Fix: CurrentAttributes persisted with `Shoryuken::ActiveJob::CurrentAttributes.persist` are restored before `perform`
+  in a Rails app
+  - Active Job runs each job inside the Rails executor, which clears CurrentAttributes when it starts, so jobs saw the
+    persisted attributes only with `Shoryuken.enable_reloading`
+
 - Fix: `Shoryuken::Logging.logger=` set after `Shoryuken.logger` was read now takes effect
   - `shoryuken -v` reads `Shoryuken.logger` to set the log level before `-r` files load; a logger set in a `-r`
     file was ignored and the server kept logging to stdout
