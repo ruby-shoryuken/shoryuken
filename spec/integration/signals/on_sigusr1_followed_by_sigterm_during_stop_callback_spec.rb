@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# This spec tests that a TERM sent while the graceful stop of a TSTP runs a slow `stop_callback` lets the callback
+# This spec tests that a TERM sent while the graceful stop of a USR1 runs a slow `stop_callback` lets the callback
 # finish and fires the shutdown event before the process stops.
 #
 # The process exits with status 0, the callback ends, and the quiet, shutdown and stopped events fire once, in this
@@ -11,7 +11,7 @@ setup_sqs
 with_queue_and_dir do |queue, dir|
   boot_file = File.join(dir, 'boot.rb')
   File.write(boot_file, <<~RUBY)
-    class TstpThenTermCallbackWorker
+    class Usr1ThenTermCallbackWorker
       include Shoryuken::Worker
 
       shoryuken_options queue: '#{queue}', auto_delete: true
@@ -30,9 +30,9 @@ with_queue_and_dir do |queue, dir|
     end
   RUBY
 
-  tstp_sent = false
+  usr1_sent = false
   status, output = run_shoryuken_until('-q', queue, '-t', '3', '-r', boot_file, signal: 'TERM') do |log, pid|
-    tstp_sent ||= log.include?('lifecycle event: startup') && Process.kill('TSTP', pid)
+    usr1_sent ||= log.include?('lifecycle event: startup') && Process.kill('USR1', pid)
     log.include?('stop_callback started')
   end
 

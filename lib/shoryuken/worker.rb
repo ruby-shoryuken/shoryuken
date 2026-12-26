@@ -39,7 +39,7 @@ module Shoryuken
   #
   # @see ClassMethods#shoryuken_options Primary configuration method
   # @see ClassMethods#perform_async For enqueueing jobs
-  # @see https://github.com/ruby-shoryuken/shoryuken/wiki/Workers Comprehensive worker documentation
+  # @see https://github.com/ruby-shoryuken/shoryuken/wiki/Worker-options Worker options reference
   module Worker
     # Sets up the including class with Shoryuken worker functionality
     #
