@@ -37,6 +37,7 @@ module Shoryuken
       @executor                   = executor
       @running                    = Shoryuken::Helpers::AtomicBoolean.new(true)
       @stop_new_dispatching       = Shoryuken::Helpers::AtomicBoolean.new(false)
+      @quiet                      = Shoryuken::Helpers::AtomicBoolean.new(false)
       @dispatch_started           = Shoryuken::Helpers::AtomicBoolean.new(false)
       @dispatching_release_signal = ::Queue.new
       @in_flight                  = {}.compare_by_identity
@@ -66,6 +67,15 @@ module Shoryuken
       # here in that case. Queue#close is idempotent, so a dispatch_loop that
       # does start later and closes it again is harmless.
       @dispatching_release_signal.close unless @dispatch_started.true?
+    end
+
+    # Signals the manager to stop dispatching and to start no more workers. Unlike after {#stop_new_dispatching} alone,
+    # the messages of a receive still in progress are released, not processed.
+    #
+    # @return [void]
+    def quiet
+      @quiet.make_true
+      stop_new_dispatching
     end
 
     # Waits for any in-progress dispatching to complete
@@ -203,6 +213,9 @@ module Shoryuken
 
       wait_for_free_processors(processors_per_receive(queue), deadline) if deadline
 
+      # A receive now could only return messages to release
+      return if @quiet.true?
+
       fire_event(:dispatch, false, queue_name: queue.name)
 
       logger.debug { "Ready: #{ready}, Busy: #{busy}, Active Queues: #{@polling_strategy.active_queues}" }
@@ -286,7 +299,7 @@ module Shoryuken
     # @param sqs_msg [Aws::SQS::Types::Message, Array<Aws::SQS::Types::Message>] the message or batch
     # @return [Boolean] true when a worker got the message, false when it did not start and the caller must release it
     def assign(queue_name, sqs_msg)
-      return false unless running?
+      return false if @quiet.true? || !running?
 
       logger.debug { "Assigning #{sqs_msg.message_id}" }
 
