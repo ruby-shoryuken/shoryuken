@@ -26,7 +26,7 @@
   shutdown and without waiting for its busy workers
   - It reopened every open file, also one that only borrows a descriptor (`autoclose: false`), such as the one the
     `logger` gem leaves behind. Ruby then closed the descriptor, by then the signal pipe, on the next garbage collection
-  - Seen on every boot with Ruby 4.1.0; older Rubies are affected when no garbage collection ran before the daemon forked
+  - It depends on when the garbage collection runs: seen with Ruby 4.1.0, and possible with every supported Ruby
 
 - Fix: `Queue` builds the right URL for a queue ARN in the China partition (`arn:aws-cn:sqs:...`) and the isolated AWS regions, instead of a host without the `.cn` suffix
 
