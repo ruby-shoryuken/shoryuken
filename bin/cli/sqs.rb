@@ -94,20 +94,15 @@ module Shoryuken
           result[k][:binary_value] = v[:binary_value].unpack1('m0') if v[:binary_value_encoding] == 'base64'
         end
 
-        normalized = {
+        {
           id: message[:message_id],
           message_body: message[:body],
-          message_attributes: message_attributes
+          message_attributes: message_attributes,
+          # A standard queue rejects MessageDeduplicationId. A FIFO target gets a new id because SQS
+          # drops a FIFO message whose deduplication id it saw in the last 5 minutes
+          message_deduplication_id: (SecureRandom.uuid if fifo_target && attributes[:MessageDeduplicationId]),
+          message_group_id: attributes[:MessageGroupId]
         }
-
-        # A standard queue rejects MessageDeduplicationId, so the FIFO-only parameters go to FIFO targets only
-        if fifo_target
-          # SQS drops a FIFO message whose deduplication id it saw in the last 5 minutes
-          normalized[:message_deduplication_id] = SecureRandom.uuid if attributes[:MessageDeduplicationId]
-          normalized[:message_group_id] = attributes[:MessageGroupId]
-        end
-
-        normalized
       end
 
       # Returns the SQS client options: the aws options of the config file, with the endpoint option on top
