@@ -153,14 +153,6 @@ module Shoryuken
         fail_task "The specified queue #{queue_name} does not exist"
       end
 
-      # Returns whether a queue name or URL points to a FIFO queue
-      #
-      # @param name_or_url [String] the queue name or URL
-      # @return [Boolean] whether the queue is FIFO
-      def fifo_queue?(name_or_url)
-        name_or_url.to_s.end_with?('.fifo')
-      end
-
       # Batch deletes messages from a queue
       #
       # @param url [String] the queue URL
@@ -629,6 +621,16 @@ module Shoryuken
         sqs.delete_queue(queue_url: find_queue_url(queue_name))
 
         say "Queue #{queue_name} was successfully deleted", :green
+      end
+
+      private
+
+      # Returns whether a queue name or URL points to a FIFO queue
+      #
+      # @param name_or_url [String] the queue name or URL
+      # @return [Boolean] whether the queue is FIFO
+      def fifo_queue?(name_or_url)
+        name_or_url.end_with?('.fifo')
       end
     end
   end
