@@ -1,5 +1,10 @@
 ## [Unreleased]
 
+- Fix: `shoryuken sqs mv` and `shoryuken sqs requeue` from a FIFO queue to a standard queue failed for every
+  message: the send carried `MessageDeduplicationId`, which a standard queue rejects; the FIFO-only
+  `MessageDeduplicationId` and `MessageGroupId` are now sent only when the target queue is FIFO
+  - a move between standard queues no longer forwards `MessageGroupId`, so a fair-queue group id is dropped
+
 - Breaking: a repeated `-q`/`--queues` appends to the queue list instead of replacing it
   - `shoryuken start -q a -q b` now also processes the queues of the earlier `-q`: they were dropped and their
     messages stayed in SQS
