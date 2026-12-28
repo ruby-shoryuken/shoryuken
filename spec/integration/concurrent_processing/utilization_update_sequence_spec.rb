@@ -19,7 +19,6 @@ create_test_queue(queue)
 Shoryuken.add_group('default', 2)
 Shoryuken.add_queue(queue, 1, 'default')
 
-# Released when both workers are busy, and when the idle completion event has been delivered
 BOTH_ASSIGNED = Queue.new
 IDLE_DELIVERED = Queue.new
 

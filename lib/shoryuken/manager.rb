@@ -54,7 +54,12 @@ module Shoryuken
     #
     # @return [void]
     def start
-      sequence_number, busy_processors = @in_flight_mutex.synchronize { utilization_snapshot }
+      sequence_number = nil
+      busy_processors = nil
+      @in_flight_mutex.synchronize do
+        sequence_number = UTILIZATION_SEQUENCE.increment
+        busy_processors = @in_flight.size
+      end
       fire_utilization_update_event(sequence_number, busy_processors)
       dispatch_loop
     end
@@ -278,11 +283,14 @@ module Shoryuken
     # @param finished [Boolean] false when the worker stopped before the job returned or raised
     # @return [void]
     def processor_done(queue, sqs_msg, finished)
-      sequence_number, busy_processors = @in_flight_mutex.synchronize do
+      sequence_number = nil
+      busy_processors = nil
+      @in_flight_mutex.synchronize do
         @in_flight.delete(sqs_msg)
         @killed << sqs_msg unless finished
         @processor_freed.signal
-        utilization_snapshot
+        sequence_number = UTILIZATION_SEQUENCE.increment
+        busy_processors = @in_flight.size
       end
       fire_utilization_update_event(sequence_number, busy_processors)
 
@@ -309,9 +317,12 @@ module Shoryuken
 
       logger.debug { "Assigning #{sqs_msg.message_id}" }
 
-      sequence_number, busy_processors = @in_flight_mutex.synchronize do
+      sequence_number = nil
+      busy_processors = nil
+      @in_flight_mutex.synchronize do
         @in_flight[sqs_msg] = true
-        utilization_snapshot
+        sequence_number = UTILIZATION_SEQUENCE.increment
+        busy_processors = @in_flight.size
       end
       fire_utilization_update_event(sequence_number, busy_processors)
 
@@ -350,9 +361,12 @@ module Shoryuken
       # (@max_processors - busy) until dispatch stalls and the group stops
       # processing. The message was never processed, so we must not run the
       # FIFO message_processed callback - remove it directly instead.
-      sequence_number, busy_processors = @in_flight_mutex.synchronize do
+      sequence_number = nil
+      busy_processors = nil
+      @in_flight_mutex.synchronize do
         @in_flight.delete(sqs_msg)
-        utilization_snapshot
+        sequence_number = UTILIZATION_SEQUENCE.increment
+        busy_processors = @in_flight.size
       end
       fire_utilization_update_event(sequence_number, busy_processors)
       false
@@ -427,14 +441,6 @@ module Shoryuken
       # send it. The stopped manager above is enough for Launcher#healthy? to
       # report the failure to the embedding application.
       Process.kill('USR1', Process.pid) if Shoryuken.server?
-    end
-
-    # Takes the next sequence number and the busy count together. Call it while holding @in_flight_mutex, so the
-    # pair an event carries is the count at the moment it was numbered
-    #
-    # @return [Array(Integer, Integer)] the sequence number and the busy count
-    def utilization_snapshot
-      [UTILIZATION_SEQUENCE.increment, @in_flight.size]
     end
 
     # Fires a utilization update event for this group.
