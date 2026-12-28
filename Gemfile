@@ -11,5 +11,5 @@ end
 
 group :development do
   # byebug is a C extension: it cannot be installed on JRuby.
-  gem 'pry-byebug', platforms: :ruby
+  gem 'pry-byebug', platforms: %i[ruby windows]
 end

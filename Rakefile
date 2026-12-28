@@ -21,7 +21,9 @@ desc 'Open Shoryuken pry console'
 task :console do
   begin
     require 'pry'
-  rescue LoadError
+  rescue LoadError => e
+    raise unless e.path == 'pry'
+
     abort 'The console task requires the pry gem, which is not installed.'
   end
 
