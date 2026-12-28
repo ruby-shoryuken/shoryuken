@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'timeout'
+
 RSpec::Matchers.define :queue_config_of do |expected|
   match do |actual|
     actual.name == expected
@@ -705,6 +707,66 @@ RSpec.describe Shoryuken::Manager do
 
         expect(subject.busy).to eq(0)
       end
+    end
+  end
+
+  describe 'a rejected worker post rolled back while another worker completes' do
+    let(:released) { Queue.new }
+    let(:events) { [] }
+    # Accepts the first worker post on a real thread (that worker is running when the second post is
+    # rejected) and rejects the second post (a saturated launcher_executor)
+    let(:executor) do
+      Class.new do
+        def post(&block)
+          @posts = @posts.to_i + 1
+          raise Concurrent::RejectedExecutionError if @posts == 2
+
+          Thread.new(&block)
+        end
+
+        def running?
+          true
+        end
+      end.new
+    end
+    let(:manager) { Shoryuken::Manager.new('default', fetcher, polling_strategy, 2, executor) }
+
+    before do
+      allow(manager).to receive(:fire_event) do |event, _async, payload|
+        events << payload.dup if event == :utilization_update
+      end
+      allow(Shoryuken::Client).to receive(:queues).with(queue).and_return(double(Shoryuken::Queue, fifo?: false))
+      allow(Shoryuken::Processor).to receive(:process) { Timeout.timeout(10) { released.pop } }
+      # Hold the second increment this thread takes: the first is the rejected assignment's own number,
+      # the second is the rollback's. The held rollback releases the running worker, so its completion
+      # lands inside the window: if the rollback took its number after the lock was released, its event
+      # would carry the older busy count with the highest number and the newest event would show one
+      # busy processor while the group is idle.
+      allow_any_instance_of(Shoryuken::Helpers::AtomicCounter).to receive(:increment).and_wrap_original do |original|
+        if Thread.current[:hold_rollback] && (Thread.current[:hold_rollback] -= 1).zero?
+          released << true
+          sleep 0.3
+        end
+
+        original.call
+      end
+    end
+
+    it 'takes the rollback number inside the lock so the newest event reports the true busy count' do
+      running  = build_message('m1')
+      rejected = build_message('m2')
+      expect(manager.send(:assign, queue, running)).to be true
+      Thread.current[:hold_rollback] = 2
+      expect(manager.send(:assign, queue, rejected)).to be false
+      Thread.current[:hold_rollback] = nil
+      deadline = Time.now + 5
+      sleep 0.02 until events.size >= 4 || Time.now > deadline
+
+      sequences = events.map { |event| event[:sequence_number] }
+      expect(sequences.uniq.size).to eq(sequences.size)
+      newest = events.max_by { |event| event[:sequence_number] }
+      expect(newest[:busy_processors]).to eq(0)
+      expect(manager.busy).to eq(0)
     end
   end
 

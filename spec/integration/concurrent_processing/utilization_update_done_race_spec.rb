@@ -5,8 +5,6 @@
 # if the increment ran after the lock was released, the held worker's event would carry the older count with
 # the highest number and the listener would end at one busy processor while the group is idle.
 
-require 'timeout'
-
 setup_sqs
 
 DT.clear
