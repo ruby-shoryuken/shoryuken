@@ -230,10 +230,9 @@ module Shoryuken
       receive_message_opts_raw(queue, group).to_h.dup
     end
 
-    # Moves a receive options entry set under the Symbol :default key onto the String 'default' key the
-    # default group is keyed by, so the per-fetch and per-message lookups need no Symbol handling.
-    # The Symbol entry wins over the String entry {#sqs_client_receive_message_opts=} writes, as it did
-    # when a YAML default group was keyed :default.
+    # Moves a receive options entry set under the Symbol :default key onto the String 'default' key the default group
+    # is keyed by, so the per-fetch and per-message lookups need no Symbol handling. The Symbol entry wins over the
+    # String entry {#sqs_client_receive_message_opts=} writes, as it did when a YAML default group was keyed :default.
     #
     # @api private
     # @return [void]
