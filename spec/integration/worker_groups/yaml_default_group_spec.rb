@@ -4,7 +4,8 @@
 # file (`-C`) is the same group as the `default` one of the `queues:` option.
 #
 # - The group gets the global `polling_strategy` and the global options set with
-#   `sqs_client_receive_message_opts=`
+#   `sqs_client_receive_message_opts=`, and a receive options entry set under the
+#   Symbol `:default` key applies to it
 # - A `polling_strategy` written on the group wins over the global one
 # - `queues:` and `groups: default:` in one file become one group: no separate
 #   poller fetches the `queues:` queues next to the group
@@ -177,4 +178,56 @@ with_queue_and_dir do |queues_queue, dir|
   with_queue_and_dir do |group_queue, _|
     expect_merged_default_group(dir, queues_queue, group_queue)
   end
+end
+
+# --- a receive options entry under the Symbol :default applies to the group ---
+def expect_symbol_default_receive_opts(dir, queue)
+  processed = File.join(dir, 'processed')
+  receives = File.join(dir, 'receives')
+  boot_file = File.join(dir, 'boot.rb')
+  File.write(boot_file, <<~RUBY)
+    require 'json'
+
+    module ReceiveRecorder
+      def receive_message(params = {}, options = {})
+        File.write('#{receives}', "\#{JSON.generate(params)}\\n", mode: 'a')
+        super
+      end
+    end
+
+    Aws::SQS::Client.prepend(ReceiveRecorder)
+
+    Shoryuken.sqs_client_receive_message_opts[:default] = { wait_time_seconds: 2 }
+
+    class SymbolDefaultOptsWorker
+      include Shoryuken::Worker
+
+      shoryuken_options queue: '#{queue}', auto_delete: true
+
+      def perform(_sqs_msg, _body)
+        File.write('#{processed}', "done\\n", mode: 'a')
+      end
+    end
+  RUBY
+
+  config_file = File.join(dir, 'shoryuken.yml')
+  File.write(config_file, <<~YAML)
+    groups:
+      default:
+        queues:
+          - #{queue}
+  YAML
+
+  Shoryuken::Client.queues(queue).send_message(message_body: 'msg')
+
+  status, output = run_shoryuken_until('-r', boot_file, '-C', config_file) { File.exist?(processed) }
+
+  assert(status.success?, "the process must exit cleanly, got #{status.inspect}: #{output}")
+  calls = File.readlines(receives).map { |line| JSON.parse(line) }
+  assert(calls.any?, "expected a receive_message call for #{queue}")
+  calls.each { |params| assert_equal(2, params['wait_time_seconds'], 'the Symbol :default entry must apply') }
+end
+
+with_queue_and_dir do |queue, dir|
+  expect_symbol_default_receive_opts(dir, queue)
 end

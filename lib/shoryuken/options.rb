@@ -141,9 +141,10 @@ module Shoryuken
 
     # Returns the polling strategy class for a group
     #
-    # @param group [String] the name of the group
+    # @param group [String, Symbol] the name of the group
     # @return [Class] the polling strategy class to use
     def polling_strategy(group)
+      group = group_name(group)
       resolve_polling_strategy(
         groups[group].to_h[:polling_strategy] ||
         (group == 'default' ? options : options[:groups].to_h[group]).to_h[:polling_strategy]
@@ -177,10 +178,10 @@ module Shoryuken
 
     # Returns the polling delay for a group
     #
-    # @param group [String] the name of the group
+    # @param group [String, Symbol] the name of the group
     # @return [Float] the delay in seconds
     def delay(group)
-      groups[group].to_h.fetch(:delay, options[:delay]).to_f
+      groups[group_name(group)].to_h.fetch(:delay, options[:delay]).to_f
     end
 
     # Returns the SQS client, initializing a default one from {#aws_options} if needed
@@ -223,21 +224,24 @@ module Shoryuken
     #
     # @api private
     # @param queue [String] the queue name
-    # @param group [String, nil] the group the queue is fetched by
+    # @param group [String, Symbol, nil] the group the queue is fetched by
     # @return [Hash] a copy of the options, empty when none are set
     def receive_message_opts_for(queue, group)
       receive_message_opts_raw(queue, group).to_h.dup
     end
 
     # Returns the receive message options that apply to a queue: its own options, else the options of the
-    # given group. Does not copy the result.
+    # given group. Does not copy the result. For the default group a Symbol :default entry wins over the
+    # String 'default' entry {#sqs_client_receive_message_opts=} writes.
     #
     # @api private
     # @param queue [String] the queue name
-    # @param group [String, nil] the group whose options apply when the queue has none
+    # @param group [String, Symbol, nil] the group whose options apply when the queue has none
     # @return [Hash, nil] the options, nil when neither the queue nor the group has any
     def receive_message_opts_raw(queue, group)
       opts = sqs_client_receive_message_opts
+      return opts[queue] || opts[:default] || opts['default'] if group_name(group) == 'default'
+
       opts[queue] || opts[group]
     end
 

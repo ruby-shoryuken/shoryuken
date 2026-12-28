@@ -102,6 +102,13 @@ RSpec.describe Shoryuken::Options do
       expect(subject.groups['group1'][:delay]).to eq(6)
     end
 
+    it 'keeps the stored polling_strategy when it passes none' do
+      subject.add_group('default', 5, polling_strategy: 'StrictPriority')
+      subject.add_group('default')
+
+      expect(subject.groups['default'][:polling_strategy]).to eq('StrictPriority')
+    end
+
     it 'stores the Symbol :default under the String default, as one group' do
       subject.add_group(:default, 5)
 
@@ -391,6 +398,12 @@ RSpec.describe Shoryuken::Options do
 
       expect(subject.delay('default')).to eq(3.0)
     end
+
+    specify 'delay answers under the Symbol name too' do
+      subject.add_group(:default, 25, delay: 4)
+
+      expect(subject.delay(:default)).to eq(4.0)
+    end
   end
 
   describe '.ungrouped_queues' do
@@ -537,6 +550,31 @@ RSpec.describe Shoryuken::Options do
       Shoryuken.receive_message_opts_for('queue1', 'group1')[:max_number_of_messages] = 1
 
       expect(Shoryuken.sqs_client_receive_message_opts['queue1']).to eq(visibility_timeout: 10)
+    end
+  end
+
+  describe '.receive_message_opts_for with a Symbol :default entry' do
+    before do
+      Shoryuken.sqs_client_receive_message_opts = { wait_time_seconds: 1 }
+      Shoryuken.sqs_client_receive_message_opts[:default] = { wait_time_seconds: 2 }
+    end
+
+    it 'uses the Symbol entry for the default group, over the entry the global setter wrote' do
+      expect(Shoryuken.receive_message_opts_for('queue1', 'default')).to eq(wait_time_seconds: 2)
+    end
+
+    it 'uses the Symbol entry when the group is named :default' do
+      expect(Shoryuken.receive_message_opts_for('queue1', :default)).to eq(wait_time_seconds: 2)
+    end
+
+    it 'prefers the queue entry' do
+      Shoryuken.sqs_client_receive_message_opts['queue1'] = { visibility_timeout: 5 }
+
+      expect(Shoryuken.receive_message_opts_for('queue1', 'default')).to eq(visibility_timeout: 5)
+    end
+
+    it 'does not apply the Symbol entry to another group' do
+      expect(Shoryuken.receive_message_opts_for('queue1', 'group1')).to eq({})
     end
   end
 
@@ -746,6 +784,10 @@ RSpec.describe Shoryuken::Options do
 
       specify 'the group inherits the global strategy' do
         expect(Shoryuken.polling_strategy('default')).to eq Shoryuken::Polling::StrictPriority
+      end
+
+      specify 'the group answers under the Symbol name too' do
+        expect(Shoryuken.polling_strategy(:default)).to eq Shoryuken::Polling::StrictPriority
       end
     end
   end

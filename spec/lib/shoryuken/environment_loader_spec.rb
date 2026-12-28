@@ -1040,6 +1040,14 @@ RSpec.describe Shoryuken::EnvironmentLoader do
         .to raise_error(Shoryuken::Errors::InvalidPollingStrategyError, /polling_strategy needs to be/)
     end
 
+    specify 'an invalid global polling strategy passes check when the default group has its own strategy' do
+      Shoryuken.options[:polling_strategy] = 'NoSuchStrategy'
+      Shoryuken.options[:queues] = ['queue1']
+      Shoryuken.options[:groups] = { default: { polling_strategy: 'StrictPriority', queues: ['queue2'] } }
+
+      expect { subject.check }.not_to raise_error
+    end
+
     specify 'a default group added before the queues: option keeps its concurrency' do
       Shoryuken.add_group('default', 5)
       Shoryuken.options[:concurrency] = 10
