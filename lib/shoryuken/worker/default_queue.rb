@@ -16,6 +16,8 @@ module Shoryuken
       def default_queue(worker_class)
         queue = worker_class.get_shoryuken_options['queue']
 
+        raise(Errors::QueueNotSpecifiedError, "#{worker_class} has no queue: pass the queue: option") if queue.nil?
+
         return queue unless queue.is_a?(Array)
         return queue.first if queue.size == 1
 

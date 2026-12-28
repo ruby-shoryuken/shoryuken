@@ -18,6 +18,7 @@ module Shoryuken
       #
       # @param name [String, Symbol] the name of the queue
       # @return [Shoryuken::Queue] the queue instance
+      # @raise [Errors::QueueNotSpecifiedError] if the name is nil
       def queues(name)
         @@queues_mutex.synchronize { @@queues[name.to_s] ||= Shoryuken::Queue.new(sqs, name) }
       end

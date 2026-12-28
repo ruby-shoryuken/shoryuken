@@ -89,6 +89,22 @@ RSpec.describe Shoryuken::Worker do
       expect(Shoryuken.worker_registry.workers('symbol_queue3')).to eq([WorkerMultipleSymbolQueues])
     end
 
+    it 'treats an array that contains only nil as no queue' do
+      class WorkerNilQueue
+        include Shoryuken::Worker
+
+        shoryuken_options queue: [nil]
+      end
+
+      expect(WorkerNilQueue.get_shoryuken_options['queue']).to eq []
+      expect(Shoryuken.worker_registry.workers('')).to be_empty
+
+      expect { WorkerNilQueue.perform_async('message') }.to raise_error(
+        Shoryuken::Errors::QueueNotSpecifiedError,
+        'WorkerNilQueue has no queue: pass the queue: option'
+      )
+    end
+
     it 'preserves parent class options' do
       class ParentWorker
         include Shoryuken::Worker

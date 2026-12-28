@@ -552,10 +552,15 @@
   - `require 'shoryuken'` with ActiveJob loaded now autoloads both adapter classes instead of requiring their files
 
 - Fix: a Symbol queue name works like the same String and a nil queue name raises a clear error
-  - `Shoryuken::Client.queues(:name)`, `Worker.perform_async(body, queue: :name)` and `Shoryuken::Queue.new(client, :name)`
-    raised `NoMethodError` (`undefined method 'include?'`) from `Shoryuken::Queue#set_name_and_url`
-  - `Shoryuken::Client.queues(nil)` and `perform_async` on a worker with `queue: nil` raised the same
-    `NoMethodError`; they now raise `Shoryuken::Errors::QueueNotSpecifiedError`
+  - `Shoryuken::Client.queues(:name)`, `Worker.perform_async(body, queue: :name)`, `Shoryuken::Queue.new(client, :name)`,
+    `Shoryuken.add_queue(:name, weight, group)` and a Symbol queue in `queues:` (CLI, YAML or code) raised
+    `NoMethodError` (`undefined method 'include?'`); each now uses the name as the same String
+  - `Shoryuken::Client.queues(nil)` and `perform_async` on a worker with `queue: nil` or `queue: [nil]` raised the
+    same `NoMethodError` or a `QueueNotFoundError` for an empty name; they now raise
+    `Shoryuken::Errors::QueueNotSpecifiedError`
+  - The inline executor now matches the default one: a worker without a queue raises
+    `Shoryuken::Errors::QueueNotSpecifiedError` instead of running the job with a nil queue name, and a Symbol
+    `queue:` reaches `#perform` as the same String
 
 ## [7.0.4] - 2026-09-23
 

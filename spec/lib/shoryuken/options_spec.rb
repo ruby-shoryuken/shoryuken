@@ -83,6 +83,12 @@ RSpec.describe Shoryuken::Options do
       )
       expect(subject.add_group('group4', 9)).to be(subject.groups['group4'])
     end
+
+    it 'stores a Symbol queue name as the same String' do
+      subject.add_queue(:queue4, 1, 'group1')
+
+      expect(subject.groups['group1'][:queues]).to eq(%w[queue4])
+    end
   end
 
   describe '#queue_group' do
