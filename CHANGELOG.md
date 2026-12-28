@@ -1,5 +1,11 @@
 ## [Unreleased]
 
+- Fix: signals that arrive together on JRuby are no longer lost, and the process can no longer hang after `USR1`
+  - The runner wrote each signal name to its signal pipe with `IO#puts`, which on JRuby writes the name and the
+    newline separately while each signal runs on its own thread: two signals arriving together corrupted each
+    other's line and both were then ignored, for example a `TTIN` sent as the graceful stop of a `USR1` ended
+  - Each name and its newline now go out as one string in one `IO#write`, which keeps a line whole
+
 - Breaking: a repeated `-q`/`--queues` appends to the queue list instead of replacing it
   - `shoryuken start -q a -q b` now also processes the queues of the earlier `-q`: they were dropped and their
     messages stayed in SQS
