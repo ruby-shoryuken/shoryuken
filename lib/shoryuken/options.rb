@@ -448,6 +448,13 @@ module Shoryuken
       @fifo_message_deduplication
     end
 
+    # Checks if code reloading is enabled
+    #
+    # @return [Boolean] true if code reloading is enabled
+    def enable_reloading?
+      @enable_reloading
+    end
+
     private
 
     # Returns the value when it can run as a polling strategy, raising when it cannot

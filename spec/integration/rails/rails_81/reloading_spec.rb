@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# This spec tests `Shoryuken.enable_reloading` in a Rails 8.1 app started with
+# This spec tests `Shoryuken.enable_reloading?` in a Rails 8.1 app started with
 # `shoryuken start -R`, where the app has `config.enable_reloading = true`.
 #
 # Each message a plain Shoryuken worker processes runs inside the Rails
@@ -91,6 +91,7 @@ with_queue_and_dir do |queue, dir|
       shoryuken_options queue: ENV.fetch('RELOADING_QUEUE'), auto_delete: true
 
       def perform(_sqs_msg, _body)
+        puts "reloading: \#{Shoryuken.enable_reloading?}"
         puts "greeting: \#{Greeting.text}, executor active: \#{Rails.application.executor.active?}"
       end
     end
@@ -99,6 +100,7 @@ with_queue_and_dir do |queue, dir|
   status, output = run_reloading_app(queue, dir)
 
   assert(status.success?, "shoryuken must exit cleanly, got #{status.inspect}: #{output}")
+  assert_includes(output, 'reloading: true')
   assert_includes(output, 'greeting: v1, executor active: true')
   assert_includes(output, 'greeting: v2, executor active: true')
   assert_equal(0, queue_size(queue), "both messages must be processed and deleted: #{output}")

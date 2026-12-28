@@ -22,6 +22,10 @@
     checkpoint
   - `Launcher#quiet` does the same in a process that runs its own launcher
 
+- Breaking: `Shoryuken.enable_reloading` was replaced with the `Shoryuken.enable_reloading?` reader
+  - `Shoryuken.enable_reloading` raises `NoMethodError`; read the setting with `Shoryuken.enable_reloading?`
+  - `Shoryuken.enable_reloading = true` still enables code reloading
+
 - Fix: `Queue` builds the right URL for a queue ARN in the China partition (`arn:aws-cn:sqs:...`) and the isolated AWS regions, instead of a host without the `.cn` suffix
 
 - Fix: a failed `GetQueueAttributes` request for the queue's visibility timeout no longer fails the job

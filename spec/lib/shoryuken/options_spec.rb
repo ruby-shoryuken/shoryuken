@@ -689,4 +689,18 @@ RSpec.describe Shoryuken::Options do
       end
     end
   end
+
+  describe '#enable_reloading?' do
+    let(:options) { described_class.new }
+
+    it 'returns false by default' do
+      expect(options.enable_reloading?).to be(false)
+    end
+
+    it 'returns true when the writer sets the option' do
+      options.enable_reloading = true
+
+      expect(options.enable_reloading?).to be(true)
+    end
+  end
 end
