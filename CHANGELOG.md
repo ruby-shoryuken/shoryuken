@@ -9,10 +9,11 @@
     the `concurrency`, `delay` and `polling_strategy` written on the group
   - An invalid global `polling_strategy` now fails `shoryuken check` and `start` when the default group comes from
     `groups:` and sets no strategy of its own
-  - A receive options entry set under the Symbol `:default` key now applies to the default group whenever it is
-    written, also to the default group of a file with only `queues:`, which ignored it; it shares the group's one
-    entry with `sqs_client_receive_message_opts=` and the last write wins; `Shoryuken.polling_strategy` and
-    `Shoryuken.delay` answer for the default group under either name
+  - A receive options entry set under the Symbol `:default` key now applies to the default group whenever and
+    however it is written, also to the default group of a file with only `queues:`, which ignored it, and the
+    entry stays readable under `:default`; it shares the group's one entry with `sqs_client_receive_message_opts=`
+    and the last write wins; `Shoryuken.polling_strategy` and `Shoryuken.delay` answer for the default group
+    under either name
   - `add_group` called again for an existing group now applies the values it passes instead of leaving the stored ones
 
 - Breaking: a repeated `-q`/`--queues` appends to the queue list instead of replacing it

@@ -233,7 +233,8 @@ module Shoryuken
     end
 
     # Returns the receive message options that apply to a queue: its own options, else the options of the
-    # given group. Does not copy the result.
+    # given group. Does not copy the result. Reads with fetch so the container's :default alias, which answers
+    # user reads of a missing key, never sits on this path.
     #
     # @api private
     # @param queue [String] the queue name
@@ -241,7 +242,7 @@ module Shoryuken
     # @return [Hash, nil] the options, nil when neither the queue nor the group has any
     def receive_message_opts_raw(queue, group)
       opts = sqs_client_receive_message_opts
-      opts[queue] || opts[group]
+      opts.fetch(queue, nil) || opts.fetch(group, nil)
     end
 
     # Returns the name of the group a queue belongs to. The queue to group index is built once and reused:

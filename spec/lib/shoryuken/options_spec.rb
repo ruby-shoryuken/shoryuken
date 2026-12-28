@@ -587,6 +587,73 @@ RSpec.describe Shoryuken::Options do
       expect(Shoryuken.sqs_client_receive_message_opts).to eq('default' => { wait_time_seconds: 2 })
     end
 
+    it 'is stored under the default key by merge! too, keeping the other entries and the block' do
+      Shoryuken.sqs_client_receive_message_opts['queue1'] = { visibility_timeout: 1 }
+
+      Shoryuken.sqs_client_receive_message_opts.merge!(
+        'queue1' => { visibility_timeout: 5 }, default: { wait_time_seconds: 2 }
+      )
+      Shoryuken.sqs_client_receive_message_opts.merge!({ 'queue1' => { visibility_timeout: 7 } }) { |_key, _old, new| new }
+
+      expect(Shoryuken.sqs_client_receive_message_opts).to eq(
+        'queue1' => { visibility_timeout: 7 }, 'default' => { wait_time_seconds: 2 }
+      )
+    end
+
+    it 'is stored under the default key by update too' do
+      Shoryuken.sqs_client_receive_message_opts.update(default: { wait_time_seconds: 2 })
+
+      expect(Shoryuken.sqs_client_receive_message_opts).to eq('default' => { wait_time_seconds: 2 })
+    end
+
+    it 'is stored under the default key by replace too, dropping the other entries' do
+      Shoryuken.sqs_client_receive_message_opts['queue1'] = { visibility_timeout: 1 }
+
+      Shoryuken.sqs_client_receive_message_opts.replace(default: { wait_time_seconds: 2 })
+
+      expect(Shoryuken.sqs_client_receive_message_opts).to eq('default' => { wait_time_seconds: 2 })
+      expect(Shoryuken.sqs_client_receive_message_opts[:default]).to eq(wait_time_seconds: 2)
+    end
+
+    it 'answers the default entry when read under the Symbol key' do
+      Shoryuken.sqs_client_receive_message_opts[:default] = { wait_time_seconds: 2 }
+
+      expect(Shoryuken.sqs_client_receive_message_opts[:default]).to eq(wait_time_seconds: 2)
+    end
+
+    it 'answers the Symbol key on a hash that never saw replace' do
+      opts = Shoryuken::ReceiveMessageOpts.new
+      opts[:default] = { wait_time_seconds: 2 }
+
+      expect(opts[:default]).to eq(wait_time_seconds: 2)
+    end
+
+    it 'answers the entry the global setter wrote when read under the Symbol key' do
+      Shoryuken.sqs_client_receive_message_opts = { wait_time_seconds: 1 }
+
+      expect(Shoryuken.sqs_client_receive_message_opts[:default]).to eq(wait_time_seconds: 1)
+    end
+
+    it 'supports building the entry with the default operator and writing into it' do
+      Shoryuken.sqs_client_receive_message_opts[:default] ||= {}
+      Shoryuken.sqs_client_receive_message_opts[:default][:wait_time_seconds] = 7
+
+      expect(Shoryuken.receive_message_opts_for('queue1', 'default')).to eq(wait_time_seconds: 7)
+    end
+
+    it 'supports merging into the entry read back under the Symbol key' do
+      Shoryuken.sqs_client_receive_message_opts[:default] = {}
+      Shoryuken.sqs_client_receive_message_opts[:default].merge!(wait_time_seconds: 7)
+
+      expect(Shoryuken.receive_message_opts_for('queue1', 'default')).to eq(wait_time_seconds: 7)
+    end
+
+    it 'still answers no options for a name that has none' do
+      Shoryuken.sqs_client_receive_message_opts[:default] = { wait_time_seconds: 2 }
+
+      expect(Shoryuken.sqs_client_receive_message_opts['queue1']).to be_nil
+    end
+
     it 'loses to a global setter called after it, the last write winning' do
       Shoryuken.sqs_client_receive_message_opts[:default] = { wait_time_seconds: 2 }
 
