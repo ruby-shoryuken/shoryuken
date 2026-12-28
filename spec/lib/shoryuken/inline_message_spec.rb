@@ -162,14 +162,13 @@ RSpec.describe Shoryuken::InlineMessage do
 
     it 'supports array-like access' do
       expect(subject[0]).to eq(body)  # body is first attribute
-      expect(subject[-1]).to eq(queue_name)  # queue_name is last attribute
+      expect(subject[:queue_name]).to eq(queue_name)
     end
 
     it 'supports enumeration' do
       values = subject.to_a
       expect(values.first).to eq(body)
-      expect(values.last).to eq(queue_name)
-      expect(values.length).to eq(9)  # 9 attributes total
+      expect(values.length).to eq(12)  # 12 attributes total
     end
 
     it 'supports hash conversion' do
@@ -178,7 +177,8 @@ RSpec.describe Shoryuken::InlineMessage do
       expect(hash[:queue_name]).to eq(queue_name)
       expect(hash.keys).to contain_exactly(
         :body, :attributes, :md5_of_body, :md5_of_message_attributes,
-        :message_attributes, :message_id, :receipt_handle, :delete, :queue_name
+        :message_attributes, :message_id, :receipt_handle, :delete,
+        :queue_name, :queue_url, :client, :data
       )
     end
   end
@@ -197,6 +197,60 @@ RSpec.describe Shoryuken::InlineMessage do
   describe '#last_receive?' do
     it 'returns false' do
       expect(described_class.new(body: body, queue_name: queue_name).last_receive?).to be(false)
+    end
+  end
+
+  describe '#change_visibility' do
+    it 'returns nil' do
+      expect(described_class.new(body: body, queue_name: queue_name).change_visibility(visibility_timeout: 0)).to be_nil
+    end
+  end
+
+  describe '#visibility_timeout=' do
+    it 'does nothing' do
+      message = described_class.new(body: body, queue_name: queue_name)
+
+      expect { message.visibility_timeout = 0 }.not_to raise_error
+    end
+  end
+
+  describe 'queue_url, client and data' do
+    subject { described_class.new(body: body, queue_name: queue_name) }
+
+    it 'return nil' do
+      expect(subject.queue_url).to be_nil
+      expect(subject.client).to be_nil
+      expect(subject.data).to be_nil
+    end
+
+    it 'keep the values set through their writers' do
+      subject.queue_url = 'https://sqs.example.com/q'
+      subject.client = :client
+      subject.data = :data
+
+      expect(subject.queue_url).to eq('https://sqs.example.com/q')
+      expect(subject.client).to eq(:client)
+      expect(subject.data).to eq(:data)
+    end
+  end
+
+  describe '#delete' do
+    it 'returns the stored value, so the delete= writer is not silently broken' do
+      message = described_class.new(body: body, queue_name: queue_name)
+      expect(message.delete).to be_nil
+
+      message.delete = 'done'
+      expect(message.delete).to eq('done')
+    end
+  end
+
+  describe 'Message interface' do
+    # InlineMessage may answer more than Message (the Struct writers); Message must never gain a public method
+    # that InlineMessage lacks, or a worker written for SQS messages breaks under the inline executor.
+    it 'answers every public Shoryuken::Message method' do
+      missing = Shoryuken::Message.public_instance_methods(false) - described_class.public_instance_methods(false)
+
+      expect(missing).to eq([])
     end
   end
 end

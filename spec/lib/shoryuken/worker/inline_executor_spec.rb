@@ -20,10 +20,44 @@ RSpec.describe Shoryuken::Worker::InlineExecutor do
       expect_any_instance_of(TestWorker).to receive(:perform) do |_, sqs_msg, _|
         expect(sqs_msg.message_attributes).to include('shoryuken_class')
         expect(sqs_msg.message_attributes).to include('custom_key')
+        expect(sqs_msg.message_attributes['custom_key']).to be_a(Aws::SQS::Types::MessageAttributeValue)
         expect(sqs_msg.message_attributes['custom_key'][:string_value]).to eq('custom_value')
+        expect(sqs_msg.message_attributes['custom_key'].data_type).to eq('String')
+        expect(sqs_msg.message_attributes['shoryuken_class']).to be_a(Aws::SQS::Types::MessageAttributeValue)
       end
 
       TestWorker.perform_async('test', message_attributes: custom_attributes)
+    end
+
+    it 'converts binary message_attributes values to the SQS type' do
+      custom_attributes = { 'bin' => { binary_value: 'aGVsbG8=', data_type: 'Binary' } }
+
+      expect_any_instance_of(TestWorker).to receive(:perform) do |_, sqs_msg, _|
+        value = sqs_msg.message_attributes['bin']
+        expect(value).to be_a(Aws::SQS::Types::MessageAttributeValue)
+        expect(value.binary_value).to eq('aGVsbG8=')
+        expect(value.data_type).to eq('Binary')
+      end
+
+      TestWorker.perform_async('test', message_attributes: custom_attributes)
+    end
+
+    it 'keeps message_attributes values that already have the SQS type' do
+      typed = Aws::SQS::Types::MessageAttributeValue.new(string_value: 'v', data_type: 'String')
+
+      expect_any_instance_of(TestWorker).to receive(:perform) do |_, sqs_msg, _|
+        expect(sqs_msg.message_attributes['custom_key']).to be(typed)
+      end
+
+      TestWorker.perform_async('test', message_attributes: { 'custom_key' => typed })
+    end
+
+    it 'passes empty system attributes' do
+      expect_any_instance_of(TestWorker).to receive(:perform) do |_, sqs_msg, _|
+        expect(sqs_msg.attributes).to eq({})
+      end
+
+      TestWorker.perform_async('test')
     end
 
     it 'does not mutate the caller-supplied options hash' do
@@ -174,6 +208,7 @@ RSpec.describe Shoryuken::Worker::InlineExecutor do
         expect_any_instance_of(TestWorker).to receive(:perform) do |_, sqs_msgs, _|
           expect(sqs_msgs.first.message_attributes).to include('shoryuken_class')
           expect(sqs_msgs.first.message_attributes).to include('custom_key')
+          expect(sqs_msgs.first.message_attributes['custom_key']).to be_a(Aws::SQS::Types::MessageAttributeValue)
           expect(sqs_msgs.first.message_attributes['custom_key'][:string_value]).to eq('custom_value')
         end
 

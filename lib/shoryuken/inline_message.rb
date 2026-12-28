@@ -3,9 +3,10 @@
 module Shoryuken
   # A high-performance alternative to OpenStruct for representing SQS messages.
   #
-  # InlineMessage is a Struct-based implementation that provides the same interface as the previous OpenStruct-based message
-  # representation but with significantly better performance characteristics. It contains all the essential attributes needed
-  # to represent an Amazon SQS message within the Shoryuken framework.
+  # InlineMessage is a Struct-based implementation that answers the same public interface as Shoryuken::Message, so a
+  # worker written for SQS messages runs unchanged under the inline executor. Operations that need SQS do nothing and
+  # readers without an inline value return nil. It contains all the essential attributes needed to represent an Amazon
+  # SQS message within the Shoryuken framework.
   InlineMessage = Struct.new(
     :body,
     :attributes,
@@ -16,6 +17,9 @@ module Shoryuken
     :receipt_handle,
     :delete,
     :queue_name,
+    :queue_url,
+    :client,
+    :data,
     keyword_init: true
   ) do
     # Inline execution runs a message once and has no dead-letter queue.
@@ -24,5 +28,17 @@ module Shoryuken
     def last_receive?
       false
     end
+
+    # Does nothing: an inline message was never received from SQS, so there is no visibility to change.
+    #
+    # @param _options [Hash] ignored, accepted for interface parity with Shoryuken::Message#change_visibility
+    # @return [nil] always
+    def change_visibility(_options); end
+
+    # Does nothing: an inline message was never received from SQS, so there is no visibility to change.
+    #
+    # @param _timeout [Integer] ignored, accepted for interface parity with Shoryuken::Message#visibility_timeout=
+    # @return [nil] always
+    def visibility_timeout=(_timeout); end
   end
 end

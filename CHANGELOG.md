@@ -1,5 +1,12 @@
 ## [Unreleased]
 
+- Breaking: `Shoryuken::InlineMessage` (inline executor) now answers the full public interface of `Shoryuken::Message`
+  - `message_attributes` values are `Aws::SQS::Types::MessageAttributeValue` instead of plain Hashes: code calling
+    Hash-only methods on them (`fetch`, `merge`) now raises `NoMethodError`; `value[:string_value]` works on both
+  - `attributes` is `{}` instead of `nil`
+  - `change_visibility`, `visibility_timeout=`, `queue_url`, `client` and `data` are answered instead of raising
+    `NoMethodError`: the visibility operations do nothing and the readers return `nil`
+
 - Breaking: a repeated `-q`/`--queues` appends to the queue list instead of replacing it
   - `shoryuken start -q a -q b` now also processes the queues of the earlier `-q`: they were dropped and their
     messages stayed in SQS
