@@ -105,6 +105,19 @@ RSpec.describe Shoryuken::Worker do
       )
     end
 
+    it 'keeps an array that mixes nil with queue names several' do
+      class WorkerNilMixedQueue
+        include Shoryuken::Worker
+
+        shoryuken_options queue: [nil, 'mixed_queue']
+      end
+
+      expect { WorkerNilMixedQueue.perform_async('message') }.to raise_error(
+        Shoryuken::Errors::QueueNotSpecifiedError,
+        'WorkerNilMixedQueue has several queues (, mixed_queue): pass the queue: option to choose one'
+      )
+    end
+
     it 'preserves parent class options' do
       class ParentWorker
         include Shoryuken::Worker

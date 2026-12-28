@@ -9,7 +9,7 @@
 # `Shoryuken::Client.queues`, and naming the worker on the `perform_async` of a worker with `queue: nil`.
 #
 # It used to raise `NoMethodError` (`undefined method 'include?'`) from `Shoryuken::Queue#set_name_and_url` for a
-# Symbol name and for a nil one, and a queue added as a Symbol was polled without a worker being found for it.
+# Symbol name and for a nil one.
 
 setup_sqs
 

@@ -1032,6 +1032,19 @@ RSpec.describe Shoryuken::EnvironmentLoader do
       expect(Shoryuken.groups['group1'][:queues]).to eq(%w[test_group1_queue1 test_group1_queue2])
     end
 
+    it 'prefixes Symbol queue names as the same String' do
+      Shoryuken.options[:queues] = [:queue1, [:queue2, 2]]
+
+      Shoryuken.options[:groups] = {
+        'group1' => { queues: [:group1_queue1] }
+      }
+
+      subject.load
+
+      expect(Shoryuken.groups['default'][:queues]).to eq(%w[test_queue1 test_queue2 test_queue2])
+      expect(Shoryuken.groups['group1'][:queues]).to eq(%w[test_group1_queue1])
+    end
+
     it 'does not prefix url-based queues' do
       Shoryuken.options[:queues] = ['https://example.com/test_queue1']
       Shoryuken.options[:groups] = { 'group1' => { queues: ['https://example.com/test_group1_queue1'] } }

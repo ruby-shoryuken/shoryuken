@@ -553,7 +553,7 @@
 
 - Fix: a Symbol queue name works like the same String and a nil queue name raises a clear error
   - `Shoryuken::Client.queues(:name)`, `Worker.perform_async(body, queue: :name)`, `Shoryuken::Queue.new(client, :name)`,
-    `Shoryuken.add_queue(:name, weight, group)` and a Symbol queue in `queues:` (CLI, YAML or code) raised
+    `Shoryuken.add_queue(:name, weight, group)` and a Symbol queue in `queues:` (YAML or code) raised
     `NoMethodError` (`undefined method 'include?'`); each now uses the name as the same String
   - `Shoryuken::Client.queues(nil)` and `perform_async` on a worker with `queue: nil` or `queue: [nil]` raised the
     same `NoMethodError` or a `QueueNotFoundError` for an empty name; they now raise
