@@ -259,6 +259,22 @@ RSpec.describe Shoryuken::Worker::DefaultExecutor do
       end
     end
 
+    context 'with a nil worker queue' do
+      before do
+        TestWorker.get_shoryuken_options['queue'] = nil
+        allow(Shoryuken::Client).to receive(:queues).and_call_original
+      end
+
+      it 'raises QueueNotSpecifiedError' do
+        expect {
+          TestWorker.perform_async('message')
+        }.to raise_error(
+          Shoryuken::Errors::QueueNotSpecifiedError,
+          'No queue name given: pass a queue name, URL or ARN'
+        )
+      end
+    end
+
     context 'with a one-element worker queue array' do
       before { TestWorker.get_shoryuken_options['queue'] = [queue] }
 

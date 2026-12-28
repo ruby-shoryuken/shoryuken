@@ -551,6 +551,12 @@
   `shoryuken` no longer raises `NameError: uninitialized constant ActiveJob::QueueAdapters::ShoryukenAdapter`
   - `require 'shoryuken'` with ActiveJob loaded now autoloads both adapter classes instead of requiring their files
 
+- Fix: a Symbol queue name works like the same String and a nil queue name raises a clear error
+  - `Shoryuken::Client.queues(:name)`, `Worker.perform_async(body, queue: :name)` and `Shoryuken::Queue.new(client, :name)`
+    raised `NoMethodError` (`undefined method 'include?'`) from `Shoryuken::Queue#set_name_and_url`
+  - `Shoryuken::Client.queues(nil)` and `perform_async` on a worker with `queue: nil` raised the same
+    `NoMethodError`; they now raise `Shoryuken::Errors::QueueNotSpecifiedError`
+
 ## [7.0.4] - 2026-09-23
 
 - Fix: `shoryuken sqs dump`/`mv` no longer stop early on real SQS (mensfeld)

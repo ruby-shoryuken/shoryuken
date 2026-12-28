@@ -28,7 +28,8 @@ module Shoryuken
     # Raised when a delay is used with a FIFO queue
     FifoDelayNotSupportedError = Class.new(BaseError)
 
-    # Raised when a send needs the queue option because the worker has no queue or several queues
+    # Raised when a queue name is needed but not given: a send needs the queue option because the worker has no
+    # queue or several queues, or a nil queue name was passed
     QueueNotSpecifiedError = Class.new(BaseError)
 
     # Raised when an ARN format is invalid
