@@ -88,6 +88,14 @@ RSpec.describe Shoryuken::Options do
   describe '.add_group merges a group that already exists' do
     it 'overrides the stored values with the ones it passes' do
       subject.add_group('group1', 5, delay: 6)
+      subject.add_group('group1', 9, delay: 8)
+
+      expect(subject.groups['group1'][:concurrency]).to eq(9)
+      expect(subject.groups['group1'][:delay]).to eq(8)
+    end
+
+    it 'keeps the stored values for the arguments it does not pass' do
+      subject.add_group('group1', 5, delay: 6)
       subject.add_group('group1', 9)
 
       expect(subject.groups['group1'][:concurrency]).to eq(9)

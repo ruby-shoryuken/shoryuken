@@ -19,9 +19,14 @@ def strategy_code(polls)
     class LastQueueOnlyStrategy < Shoryuken::Polling::BaseStrategy
       def initialize(queues, _delay = nil)
         @queue = queues.last
+        @last_poll = nil
       end
 
       def next_queue
+        now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        return if @last_poll && now - @last_poll < 1
+
+        @last_poll = now
         File.write('#{polls}', "\#{@queue}\\n", mode: 'a')
         Shoryuken::Polling::QueueConfiguration.new(@queue, {})
       end
@@ -84,15 +89,18 @@ def expect_default_group_inherits(dir, skipped_queue, polled_queue)
   Shoryuken::Client.queues(skipped_queue).send_message(message_body: 'skipped')
   Shoryuken::Client.queues(polled_queue).send_message(message_body: 'polled')
 
-  # Several polls after the processed message give a poller that ignores the
-  # strategy the chance to fetch the skipped queue too
+  # The strategy polls once per second: five polls give a poller that ignores
+  # the strategy the time to fetch the skipped queue too
   status, output = run_shoryuken_until('-r', boot_file, '-C', config_file) do
-    File.exist?(processed) && File.readlines(polls).size >= 5
+    next false unless File.exist?(processed)
+
+    processed_bodies = File.readlines(processed).map(&:chomp)
+    processed_bodies.include?('skipped') || (File.exist?(polls) && File.readlines(polls).size >= 5)
   end
 
   assert(status.success?, "the process must exit cleanly, got #{status.inspect}: #{output}")
-  assert_equal(["#{polled_queue}\n"], File.readlines(polls).uniq, "the global strategy must poll only #{polled_queue}")
   assert_equal(['polled'], File.readlines(processed).map(&:chomp), "only the polled message must be processed: #{output}")
+  assert_equal(["#{polled_queue}\n"], File.readlines(polls).uniq, "the global strategy must poll only #{polled_queue}")
   assert_equal(0, queue_size(polled_queue), 'the polled message must be deleted')
   assert_equal(1, queue_size(skipped_queue), 'the skipped queue must not be fetched')
 
@@ -146,17 +154,20 @@ def expect_merged_default_group(dir, queues_queue, group_queue)
   Shoryuken::Client.queues(group_queue).send_message(message_body: 'from_groups')
 
   # The strategy written on the group must win over the global one and poll its
-  # last queue only: the queues: message must stay in SQS, not be fetched by a
-  # separate poller of a second default group
+  # last queue only: a second default group polling the queues: queue with the
+  # global strategy must not exist; ten once-per-second polls give it the time
   status, output = run_shoryuken_until('-r', boot_file, '-C', config_file) do
-    File.exist?(processed) && File.readlines(polls).size >= 5
+    next false unless File.exist?(processed)
+
+    processed_bodies = File.readlines(processed).map(&:chomp)
+    processed_bodies.include?('from_queues') || (File.exist?(polls) && File.readlines(polls).size >= 10)
   end
 
   assert(status.success?, "the process must exit cleanly, got #{status.inspect}: #{output}")
-  assert_equal(["#{group_queue}\n"], File.readlines(polls).uniq, "the group strategy must poll only #{group_queue}")
   assert_equal(['from_groups'], File.readlines(processed).map(&:chomp),
                "only the group's message must be processed: #{output}")
-  assert_equal(1, queue_size(queues_queue), "the queues: message must stay, the group must poll it only once: #{output}")
+  assert_equal(["#{group_queue}\n"], File.readlines(polls).uniq, "the group strategy must poll only #{group_queue}")
+  assert_equal(1, queue_size(queues_queue), "the queues: message must stay in SQS: #{output}")
   assert_equal(0, queue_size(group_queue), 'the polled message must be deleted')
 end
 
