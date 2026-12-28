@@ -44,10 +44,7 @@ module Shoryuken
             message_id: nil,
             receipt_handle: nil,
             delete: nil,
-            queue_name: queue_name,
-            queue_url: nil,
-            client: nil,
-            data: nil
+            queue_name: queue_name
           )
 
           call(worker_class, sqs_msg)
