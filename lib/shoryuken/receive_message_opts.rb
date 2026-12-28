@@ -6,8 +6,8 @@ module Shoryuken
   # A `default` group written under `groups:` in the YAML config file is named by the Symbol :default after key
   # symbolization, but it is the same group as the String 'default' the options are keyed by. An entry written
   # under the Symbol key is stored under 'default', whenever and however it is written - a single write or a bulk
-  # one - and reading :default answers the default group's entry, so the per-fetch and per-message lookups need
-  # no Symbol handling. The default entry is shared with the one {Options#sqs_client_receive_message_opts=}
+  # one - and `[:default]` answers the default group's entry, so the per-fetch and per-message lookups need no
+  # Symbol handling. The default entry is shared with the one {Options#sqs_client_receive_message_opts=}
   # writes and the last write wins; before 8.0 the two were separate keys, each invisible to one of the two ways
   # the default group is created.
   class ReceiveMessageOpts < Hash
@@ -35,17 +35,15 @@ module Shoryuken
       self[key] = value
     end
 
-    # Merges the entries of `other` in, storing one written under the Symbol :default key under 'default'
+    # Merges the entries of the given hashes in, storing one written under the Symbol :default key under 'default'
     #
-    # @param other [Hash] the entries to merge in
-    # @yieldparam key [Object] the name of a key both hashes have
+    # @param others [Array<Hash>] the hashes to merge in, the later ones winning
+    # @yieldparam key [Object] the name of a key both hashes have, 'default' for the Symbol :default
     # @yieldparam old [Hash] the value this Hash had for it
-    # @yieldparam new [Hash] the value `other` has for it
+    # @yieldparam new [Hash] the value the merged hash has for it
     # @return [ReceiveMessageOpts] self
-    def merge!(other, &block)
-      super(other, &block)
-      move_default_key
-      self
+    def merge!(*others, &block)
+      super(*others.map { |other| translate_default_key(other) }, &block)
     end
     alias update merge!
 
@@ -54,10 +52,9 @@ module Shoryuken
     # @param other [Hash] the entries to replace the current ones with
     # @return [ReceiveMessageOpts] self
     def replace(other)
-      super
+      super(translate_default_key(other))
       # Hash#replace drops the default proc
       set_default_proc
-      move_default_key
       self
     end
 
@@ -69,9 +66,13 @@ module Shoryuken
       self.default_proc = proc { |opts, key| opts['default'] if key == :default }
     end
 
-    # Moves an entry a bulk write left under the Symbol :default key onto the String 'default' key
-    def move_default_key
-      self['default'] = delete(:default) if key?(:default)
+    # Returns the entries with the Symbol :default key turned into 'default', the last one winning when both are
+    # there. Runs before the write, so that Hash sees one key and calls a merge block for it.
+    #
+    # @param entries [Hash] the entries of a bulk write
+    # @return [Hash] a copy with the translated key
+    def translate_default_key(entries)
+      entries.to_hash.transform_keys { |key| key == :default ? 'default' : key }
     end
   end
 end

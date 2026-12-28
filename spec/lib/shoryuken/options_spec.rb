@@ -587,17 +587,51 @@ RSpec.describe Shoryuken::Options do
       expect(Shoryuken.sqs_client_receive_message_opts).to eq('default' => { wait_time_seconds: 2 })
     end
 
-    it 'is stored under the default key by merge! too, keeping the other entries and the block' do
+    it 'is stored under the default key by merge! too, keeping the other entries' do
       Shoryuken.sqs_client_receive_message_opts['queue1'] = { visibility_timeout: 1 }
 
       Shoryuken.sqs_client_receive_message_opts.merge!(
         'queue1' => { visibility_timeout: 5 }, default: { wait_time_seconds: 2 }
       )
-      Shoryuken.sqs_client_receive_message_opts.merge!({ 'queue1' => { visibility_timeout: 7 } }) { |_key, _old, new| new }
 
       expect(Shoryuken.sqs_client_receive_message_opts).to eq(
-        'queue1' => { visibility_timeout: 7 }, 'default' => { wait_time_seconds: 2 }
+        'queue1' => { visibility_timeout: 5 }, 'default' => { wait_time_seconds: 2 }
       )
+    end
+
+    %i[merge! update].each do |method_name|
+      it "is stored under the default key by #{method_name} with several hashes, the last one winning" do
+        Shoryuken.sqs_client_receive_message_opts.public_send(
+          method_name,
+          { default: { wait_time_seconds: 1 }, 'queue1' => { visibility_timeout: 5 } },
+          { default: { wait_time_seconds: 2 } }
+        )
+
+        expect(Shoryuken.sqs_client_receive_message_opts).to eq(
+          'queue1' => { visibility_timeout: 5 }, 'default' => { wait_time_seconds: 2 }
+        )
+      end
+
+      it "is combined with the stored default entry by the block of #{method_name}" do
+        Shoryuken.sqs_client_receive_message_opts[:default] = { wait_time_seconds: 1 }
+
+        Shoryuken.sqs_client_receive_message_opts.public_send(
+          method_name,
+          { default: { max_number_of_messages: 3 } }
+        ) { |_key, old, new| old.merge(new) }
+
+        expect(Shoryuken.sqs_client_receive_message_opts).to eq(
+          'default' => { wait_time_seconds: 1, max_number_of_messages: 3 }
+        )
+      end
+
+      it "is kept by #{method_name} without arguments" do
+        Shoryuken.sqs_client_receive_message_opts[:default] = { wait_time_seconds: 1 }
+
+        expect(Shoryuken.sqs_client_receive_message_opts.public_send(method_name)).to eq(
+          'default' => { wait_time_seconds: 1 }
+        )
+      end
     end
 
     it 'is stored under the default key by update too' do
@@ -613,6 +647,14 @@ RSpec.describe Shoryuken::Options do
 
       expect(Shoryuken.sqs_client_receive_message_opts).to eq('default' => { wait_time_seconds: 2 })
       expect(Shoryuken.sqs_client_receive_message_opts[:default]).to eq(wait_time_seconds: 2)
+    end
+
+    it 'loses to a later String default entry in the same replace' do
+      Shoryuken.sqs_client_receive_message_opts.replace(
+        default: { wait_time_seconds: 2 }, 'default' => { wait_time_seconds: 1 }
+      )
+
+      expect(Shoryuken.sqs_client_receive_message_opts).to eq('default' => { wait_time_seconds: 1 })
     end
 
     it 'answers the default entry when read under the Symbol key' do
