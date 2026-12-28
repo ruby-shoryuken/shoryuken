@@ -3,20 +3,20 @@
 load File.expand_path('../../bin/integrations', __dir__)
 
 RSpec.describe IntegrationRunner do
-  before { allow(Etc).to receive(:nprocessors).and_return(2) }
+  before { allow(Etc).to receive(:nprocessors).and_return(3) }
 
   describe 'jobs option' do
     it 'runs two specs per CPU without it' do
       runner = described_class.new(%w[-v fifo])
 
-      expect(runner.jobs).to eq(4)
+      expect(runner.jobs).to eq(6)
       expect(runner.filters).to eq(%w[fifo])
     end
 
     it 'keeps a filter that contains -j' do
       runner = described_class.new(%w[worker-jobs])
 
-      expect(runner.jobs).to eq(4)
+      expect(runner.jobs).to eq(6)
       expect(runner.filters).to eq(%w[worker-jobs])
     end
 
