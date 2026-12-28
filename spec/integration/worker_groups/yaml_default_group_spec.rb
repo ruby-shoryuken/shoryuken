@@ -5,7 +5,7 @@
 #
 # - The group gets the global `polling_strategy` and the global options set with
 #   `sqs_client_receive_message_opts=`, and a receive options entry set under the
-#   Symbol `:default` key applies to it
+#   Symbol `:default` key applies to it, also when written in an `on_start` hook
 # - A `polling_strategy` written on the group wins over the global one
 # - `queues:` and `groups: default:` in one file become one group: no separate
 #   poller fetches the `queues:` queues next to the group
@@ -181,10 +181,11 @@ with_queue_and_dir do |queues_queue, dir|
 end
 
 # --- a receive options entry under the Symbol :default applies to the group ---
-def expect_symbol_default_receive_opts(dir, queue)
+def expect_symbol_default_receive_opts(dir, queue, in_on_start: false)
   processed = File.join(dir, 'processed')
   receives = File.join(dir, 'receives')
   boot_file = File.join(dir, 'boot.rb')
+  write = 'Shoryuken.sqs_client_receive_message_opts[:default] = { wait_time_seconds: 2 }'
   File.write(boot_file, <<~RUBY)
     require 'json'
 
@@ -197,7 +198,7 @@ def expect_symbol_default_receive_opts(dir, queue)
 
     Aws::SQS::Client.prepend(ReceiveRecorder)
 
-    Shoryuken.sqs_client_receive_message_opts[:default] = { wait_time_seconds: 2 }
+    #{in_on_start ? "Shoryuken.on_start { #{write} }" : write}
 
     class SymbolDefaultOptsWorker
       include Shoryuken::Worker
@@ -230,4 +231,9 @@ end
 
 with_queue_and_dir do |queue, dir|
   expect_symbol_default_receive_opts(dir, queue)
+end
+
+# --- the same, with the entry written in an on_start hook, after the launcher was built ---
+with_queue_and_dir do |queue, dir|
+  expect_symbol_default_receive_opts(dir, queue, in_on_start: true)
 end

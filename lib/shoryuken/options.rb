@@ -60,7 +60,9 @@ module Shoryuken
     # @return [Aws::SQS::Client] the SQS client instance
     attr_writer :default_worker_options, :sqs_client
 
-    # @return [Hash] options passed to SQS receive_message calls
+    # The options passed to SQS receive_message calls, keyed by queue or group name
+    #
+    # @return [ReceiveMessageOpts] the options
     attr_reader :sqs_client_receive_message_opts
 
     # Initializes a new Options instance with default values
@@ -76,7 +78,7 @@ module Shoryuken
       self.reloader = proc { |&block| block.call }
       self.enable_reloading ||= false
       # this is needed for keeping backward compatibility
-      @sqs_client_receive_message_opts ||= {}
+      @sqs_client_receive_message_opts ||= ReceiveMessageOpts.new
     end
 
     # Checks if ActiveJob is available
@@ -228,19 +230,6 @@ module Shoryuken
     # @return [Hash] a copy of the options, empty when none are set
     def receive_message_opts_for(queue, group)
       receive_message_opts_raw(queue, group).to_h.dup
-    end
-
-    # Moves a receive options entry set under the Symbol :default key onto the String 'default' key the default group
-    # is keyed by, so the per-fetch and per-message lookups need no Symbol handling. The Symbol entry wins over the
-    # String entry {#sqs_client_receive_message_opts=} writes, as it did when a YAML default group was keyed :default.
-    #
-    # @api private
-    # @return [void]
-    def normalize_receive_message_opts!
-      opts = sqs_client_receive_message_opts
-      return unless opts.key?(:default)
-
-      opts['default'] = opts.delete(:default)
     end
 
     # Returns the receive message options that apply to a queue: its own options, else the options of the

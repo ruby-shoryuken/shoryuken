@@ -13,10 +13,6 @@ module Shoryuken
 
     # Initializes a new Launcher with managers for each processing group
     def initialize
-      # Every way to write the receive options (the setter, the config file, boot files) has run by now and
-      # none runs before the groups are built, so the Symbol :default entry can be settled once, here, and
-      # the per-fetch and per-message lookups stay free of Symbol handling.
-      Shoryuken.normalize_receive_message_opts!
       @managers = create_managers
       @quiet = false
       @stopping = false
