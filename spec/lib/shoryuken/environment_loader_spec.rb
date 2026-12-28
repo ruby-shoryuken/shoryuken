@@ -1039,6 +1039,16 @@ RSpec.describe Shoryuken::EnvironmentLoader do
       expect { subject.check }
         .to raise_error(Shoryuken::Errors::InvalidPollingStrategyError, /polling_strategy needs to be/)
     end
+
+    specify 'a default group added before the queues: option keeps its concurrency' do
+      Shoryuken.add_group('default', 5)
+      Shoryuken.options[:concurrency] = 10
+      Shoryuken.options[:queues] = ['queue1']
+      subject.load
+
+      expect(Shoryuken.groups['default'][:concurrency]).to eq(5)
+      expect(Shoryuken.groups['default'][:queues]).to eq(%w[queue1])
+    end
   end
 
   describe '#prefix_active_job_queue_names' do
