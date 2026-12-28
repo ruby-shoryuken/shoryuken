@@ -1,7 +1,7 @@
 ## [Unreleased]
 
-- Fix: `shoryuken start` reports queues that do not exist as one `[FAIL] The specified queue(s) ... do not exist.`
-  line on stderr and exits with status 1, without a backtrace
+- Fix: `shoryuken start` reports a configured queue that does not exist as one
+  `[FAIL] The specified queue(s) ... do not exist.` line on stderr and exits with status 1, without a backtrace
   - `shoryuken start -d` without `-r` printed one `[FAIL]` line per line of the raised error, each ending with its
     class name
   - `shoryuken start -d` with `-r` is unchanged: the error still goes only to the log file with its backtrace and

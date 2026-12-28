@@ -51,8 +51,10 @@ module Shoryuken
 
         Shoryuken::Runner.instance.run(normalized_options.freeze)
       rescue Shoryuken::Errors::QueueNotFoundError => e
-        # A missing queue is a wrong setting, not a crash: one [FAIL] line naming the queues, the hints stay in check.
-        # The forked daemon keeps the raised error in its logfile, like errors other than invalid options
+        # Only validate_queues marks its error: a wrong queue setting gets one [FAIL] line, a lookup in user
+        # code keeps its backtrace, and the forked daemon keeps it in the logfile like errors other than invalid options
+        raise unless e.wrong_setting
+
         raise if Shoryuken.options[:daemon] && Process.pid != launching_pid
 
         fail_task e.message.lines.first

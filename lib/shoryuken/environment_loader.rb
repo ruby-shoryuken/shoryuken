@@ -335,7 +335,9 @@ module Shoryuken
         It's also possible that you don't have permission to access the specified queues.
       MSG
 
-      raise Errors::QueueNotFoundError, error_msg
+      error = Errors::QueueNotFoundError.new(error_msg)
+      error.wrong_setting = true
+      raise error
     end
 
     # Warns when the worker threads of all groups outnumber the connections of the ActiveRecord pool, as jobs that use
