@@ -1,5 +1,11 @@
 ## [Unreleased]
 
+- Fix: log lines escape control characters from messages and cut long message text to 200 characters
+  - A job class name, a `shoryuken_class` message attribute or an exception message with newlines no longer write
+    extra log lines: the control characters are written escaped (`\n`, `\e`, `\u0085`)
+  - Text longer than 200 characters is cut and the cut is marked with `...`; a multi-line exception message from
+    user code now logs as one escaped line
+
 - Breaking: a repeated `-q`/`--queues` appends to the queue list instead of replacing it
   - `shoryuken start -q a -q b` now also processes the queues of the earlier `-q`: they were dropped and their
     messages stayed in SQS

@@ -10,6 +10,35 @@ module Shoryuken
   # Provides logging functionality for Shoryuken.
   # Manages the global logger instance and fiber-local context.
   module Logging
+    # Maximum number of characters of message-controlled text a log line carries
+    MAX_LOG_TEXT_LENGTH = 200
+
+    # Control characters and line separators that could split a log line
+    LOG_TEXT_CONTROL_CHARS = /[\u0000-\u001F\u007F-\u009F\u2028\u2029]/
+
+    private_constant :MAX_LOG_TEXT_LENGTH, :LOG_TEXT_CONTROL_CHARS
+
+    class << self
+      # Escapes control characters and limits the length of text taken from a message before it reaches the log,
+      # so that one message cannot write several log lines or grow one without bound. Non-ASCII text stays as it is.
+      #
+      # @param text [Object] the value to log
+      # @return [String] the text with control characters escaped, cut to the maximum length and marked with `...`
+      #   when it was longer
+      def sanitize_log_text(text)
+        text = text.to_s
+        unless text.encoding == Encoding::UTF_8 && text.valid_encoding?
+          text = text.dup.force_encoding(Encoding::UTF_8).scrub('?')
+        end
+
+        # Cut before escaping: escaping expands each control character, so cutting after could split an escape
+        text = "#{text[0, MAX_LOG_TEXT_LENGTH]}..." if text.length > MAX_LOG_TEXT_LENGTH
+        return text unless text.match?(LOG_TEXT_CONTROL_CHARS)
+
+        text.gsub(LOG_TEXT_CONTROL_CHARS) { |char| char.dump[1..-2] }
+      end
+    end
+
     # Executes a block with a fiber-local logging context.
     # Uses Fiber storage (Ruby 3.2+) for proper isolation in async environments.
     #

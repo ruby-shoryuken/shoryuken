@@ -285,4 +285,47 @@ RSpec.describe Shoryuken::Logging do
       expect(Shoryuken.logger).to be_a(Logger)
     end
   end
+
+  describe '.sanitize_log_text' do
+    it 'returns clean text unchanged' do
+      expect(described_class.sanitize_log_text('ActiveJob/TestJob')).to eq('ActiveJob/TestJob')
+    end
+
+    it 'escapes newline, carriage return and escape characters' do
+      expect(described_class.sanitize_log_text("a\nb\rc\ed")).to eq('a\\nb\\rc\\ed')
+    end
+
+    it 'escapes other C0 and DEL control characters' do
+      expect(described_class.sanitize_log_text("\x01\x7F")).to eq('\\x01\\x7F')
+    end
+
+    it 'escapes C1 control characters and line separators' do
+      expect(described_class.sanitize_log_text("\u0085\u009F\u2028\u2029")).to eq('\\u0085\\u009F\\u2028\\u2029')
+    end
+
+    it 'keeps non-ASCII text readable' do
+      expect(described_class.sanitize_log_text('Żółw-Job')).to eq('Żółw-Job')
+    end
+
+    it 'cuts text longer than 200 characters and marks the cut' do
+      expect(described_class.sanitize_log_text('x' * 300)).to eq("#{'x' * 200}...")
+    end
+
+    it 'does not cut text of exactly 200 characters' do
+      expect(described_class.sanitize_log_text('x' * 200)).to eq('x' * 200)
+    end
+
+    it 'does not split an escape sequence at the cut' do
+      expect(described_class.sanitize_log_text("\e" * 300)).to eq("#{'\\e' * 200}...")
+    end
+
+    it 'converts non-String values' do
+      expect(described_class.sanitize_log_text(nil)).to eq('')
+      expect(described_class.sanitize_log_text(42)).to eq('42')
+    end
+
+    it 'replaces invalid UTF-8 bytes instead of raising' do
+      expect(described_class.sanitize_log_text("job\xFFname")).to eq('job?name')
+    end
+  end
 end
