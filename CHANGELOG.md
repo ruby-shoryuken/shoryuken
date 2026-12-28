@@ -4,6 +4,7 @@
   - The runner wrote each signal name to its signal pipe with `IO#puts`, which on JRuby writes the name and the
     newline separately while each signal runs on its own thread: two signals arriving together corrupted each
     other's line and both were then ignored, for example a `TTIN` sent as the graceful stop of a `USR1` ended
+    could leave the process hanging
   - Each name and its newline now go out as one string in one `IO#write`, which keeps a line whole
 
 - Breaking: a repeated `-q`/`--queues` appends to the queue list instead of replacing it
