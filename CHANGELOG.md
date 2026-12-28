@@ -1,5 +1,16 @@
 ## [Unreleased]
 
+- Breaking: a `default` group written under `groups:` in the YAML file is now the same group as the `default` one
+  - It now gets the global `polling_strategy` and the global `sqs_client_receive_message_opts`, which it silently
+    ignored; a `polling_strategy` written on the group still wins over the global one
+  - `Shoryuken.groups` and the group name passed to hooks and polling strategies use the String `'default'`, not the
+    Symbol `:default`
+  - A file with both `queues:` and `groups: default:` now runs one default group holding both sets of queues, with
+    the `concurrency`, `delay` and `polling_strategy` written on the group
+  - An invalid global `polling_strategy` now fails `shoryuken check` and `start` when the default group comes from
+    `groups:` and sets no strategy of its own
+  - `add_group` called again for an existing group now applies the values it passes instead of leaving the stored ones
+
 - Breaking: a repeated `-q`/`--queues` appends to the queue list instead of replacing it
   - `shoryuken start -q a -q b` now also processes the queues of the earlier `-q`: they were dropped and their
     messages stayed in SQS

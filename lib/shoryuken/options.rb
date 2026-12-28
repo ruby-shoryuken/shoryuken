@@ -88,7 +88,9 @@ module Shoryuken
 
     # Adds a processing group with the specified concurrency and delay
     #
-    # @param group [String] the name of the group
+    # A group that already exists keeps its values, except for the ones this call passes explicitly.
+    #
+    # @param group [String, Symbol] the name of the group; the Symbol :default names the same group as 'default'
     # @param concurrency [Integer, nil] the number of concurrent workers for the group
     # @param delay [Float, nil] the number of seconds to pause a queue after an empty receive
     # @param polling_strategy [Class, String, nil] the polling strategy class for the group
@@ -99,26 +101,31 @@ module Shoryuken
         raise Errors::InvalidPollingStrategyError, "#{polling_strategy} is not a valid polling_strategy"
       end
 
-      concurrency ||= options[:concurrency]
-      delay ||= options[:delay]
-
-      # the ||= must stay the last expression: it is add_group's return value
+      group = group_name(group)
       @queue_group_index = nil
-      groups[group] ||= {
-        concurrency: concurrency,
-        delay: delay,
-        polling_strategy: polling_strategy,
+
+      group_options = groups[group] ||= {
+        concurrency: options[:concurrency],
+        delay: options[:delay],
+        polling_strategy: nil,
         queues: []
       }
+      # the `queues:` option creates the default group with the global values before the `groups:` option
+      # is parsed: a value written on the group itself wins over them
+      group_options[:concurrency] = concurrency if concurrency
+      group_options[:delay] = delay if delay
+      group_options[:polling_strategy] = polling_strategy if polling_strategy
+      group_options
     end
 
     # Adds a queue to a processing group with the specified weight
     #
     # @param queue [String] the name of the queue
     # @param weight [Integer] the weight (priority) of the queue
-    # @param group [String] the name of the group to add the queue to
+    # @param group [String, Symbol] the name of the group to add the queue to
     # @return [void]
     def add_queue(queue, weight, group)
+      group = group_name(group)
       weight.times do
         groups[group][:queues] << queue
       end
@@ -449,6 +456,16 @@ module Shoryuken
     end
 
     private
+
+    # Returns the name a group is keyed by: a YAML `groups: default:` arrives as the Symbol :default
+    # after key symbolization, but it is the same group as the String 'default' that `queues:` and
+    # {#add_group} use
+    #
+    # @param group [String, Symbol] the group name as written
+    # @return [String] the name of the group in {#groups}
+    def group_name(group)
+      group == :default ? 'default' : group
+    end
 
     # Returns the value when it can run as a polling strategy, raising when it cannot
     #

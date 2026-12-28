@@ -85,6 +85,40 @@ RSpec.describe Shoryuken::Options do
     end
   end
 
+  describe '.add_group merges a group that already exists' do
+    it 'overrides the stored values with the ones it passes' do
+      subject.add_group('group1', 5, delay: 6)
+      subject.add_group('group1', 9)
+
+      expect(subject.groups['group1'][:concurrency]).to eq(9)
+      expect(subject.groups['group1'][:delay]).to eq(6)
+    end
+
+    it 'stores the Symbol :default under the String default, as one group' do
+      subject.add_group(:default, 5)
+
+      expect(subject.groups.keys).to eq(['default'])
+      expect(subject.groups['default'][:concurrency]).to eq(5)
+    end
+
+    it 'adds queues of the Symbol :default group to the String one' do
+      subject.add_group('default', 5)
+      subject.add_queue('queue1', 2, :default)
+
+      expect(subject.groups['default'][:queues]).to eq(%w[queue1 queue1])
+      expect(subject.queue_group('queue1')).to eq('default')
+    end
+
+    it 'overrides the values of an existing default group with the ones it passes' do
+      subject.add_group('default', 25, delay: 6)
+      subject.add_group(:default, 5, polling_strategy: 'StrictPriority')
+
+      expect(subject.groups['default'][:concurrency]).to eq(5)
+      expect(subject.groups['default'][:delay]).to eq(6)
+      expect(subject.groups['default'][:polling_strategy]).to eq('StrictPriority')
+    end
+  end
+
   describe '#queue_group' do
     before do
       subject.add_group('group1', 5)
@@ -342,6 +376,12 @@ RSpec.describe Shoryuken::Options do
 
       expect(subject.delay('group1')).to eq(Shoryuken.options[:delay])
       expect(subject.delay('group2')).to eq(5.0)
+    end
+
+    specify 'the Symbol :default group is stored and read as default' do
+      subject.add_group(:default, 25, delay: 3)
+
+      expect(subject.delay('default')).to eq(3.0)
     end
   end
 
@@ -686,6 +726,18 @@ RSpec.describe Shoryuken::Options do
 
       specify do
         expect(Shoryuken.polling_strategy('custom_group')).to eq Baz
+      end
+    end
+
+    context 'when the default group was added as the Symbol :default' do
+      before do
+        Shoryuken.groups.clear
+        Shoryuken.options[:polling_strategy] = 'StrictPriority'
+        Shoryuken.add_group(:default, 25)
+      end
+
+      specify 'the group inherits the global strategy' do
+        expect(Shoryuken.polling_strategy('default')).to eq Shoryuken::Polling::StrictPriority
       end
     end
   end
