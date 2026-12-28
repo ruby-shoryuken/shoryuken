@@ -553,27 +553,49 @@ RSpec.describe Shoryuken::Options do
     end
   end
 
-  describe '.receive_message_opts_for with a Symbol :default entry' do
-    before do
+  describe '.normalize_receive_message_opts!' do
+    it 'moves a Symbol :default entry onto the default key, over the entry the global setter wrote' do
       Shoryuken.sqs_client_receive_message_opts = { wait_time_seconds: 1 }
       Shoryuken.sqs_client_receive_message_opts[:default] = { wait_time_seconds: 2 }
+
+      Shoryuken.normalize_receive_message_opts!
+
+      expect(Shoryuken.sqs_client_receive_message_opts).to eq('default' => { wait_time_seconds: 2 })
     end
 
-    it 'uses the Symbol entry for the default group, over the entry the global setter wrote' do
+    it 'leaves the hash alone when there is no Symbol entry' do
+      Shoryuken.sqs_client_receive_message_opts = { wait_time_seconds: 1 }
+      Shoryuken.sqs_client_receive_message_opts['group1'] = { visibility_timeout: 3 }
+
+      Shoryuken.normalize_receive_message_opts!
+
+      expect(Shoryuken.sqs_client_receive_message_opts).to eq(
+        'default' => { wait_time_seconds: 1 }, 'group1' => { visibility_timeout: 3 }
+      )
+    end
+
+    it 'makes the Symbol entry apply to the default group through the plain lookup' do
+      Shoryuken.sqs_client_receive_message_opts[:default] = { wait_time_seconds: 2 }
+
+      Shoryuken.normalize_receive_message_opts!
+
       expect(Shoryuken.receive_message_opts_for('queue1', 'default')).to eq(wait_time_seconds: 2)
     end
 
-    it 'uses the Symbol entry when the group is named :default' do
-      expect(Shoryuken.receive_message_opts_for('queue1', :default)).to eq(wait_time_seconds: 2)
-    end
-
-    it 'prefers the queue entry' do
+    it 'prefers the queue entry over the moved default entry' do
+      Shoryuken.sqs_client_receive_message_opts[:default] = { wait_time_seconds: 2 }
       Shoryuken.sqs_client_receive_message_opts['queue1'] = { visibility_timeout: 5 }
+
+      Shoryuken.normalize_receive_message_opts!
 
       expect(Shoryuken.receive_message_opts_for('queue1', 'default')).to eq(visibility_timeout: 5)
     end
 
-    it 'does not apply the Symbol entry to another group' do
+    it 'does not apply the moved entry to another group' do
+      Shoryuken.sqs_client_receive_message_opts[:default] = { wait_time_seconds: 2 }
+
+      Shoryuken.normalize_receive_message_opts!
+
       expect(Shoryuken.receive_message_opts_for('queue1', 'group1')).to eq({})
     end
   end

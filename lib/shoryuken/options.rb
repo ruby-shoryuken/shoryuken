@@ -230,9 +230,22 @@ module Shoryuken
       receive_message_opts_raw(queue, group).to_h.dup
     end
 
+    # Moves a receive options entry set under the Symbol :default key onto the String 'default' key the
+    # default group is keyed by, so the per-fetch and per-message lookups need no Symbol handling.
+    # The Symbol entry wins over the String entry {#sqs_client_receive_message_opts=} writes, as it did
+    # when a YAML default group was keyed :default.
+    #
+    # @api private
+    # @return [void]
+    def normalize_receive_message_opts!
+      opts = sqs_client_receive_message_opts
+      return unless opts.key?(:default)
+
+      opts['default'] = opts.delete(:default)
+    end
+
     # Returns the receive message options that apply to a queue: its own options, else the options of the
-    # given group. Does not copy the result. For the default group a Symbol :default entry wins over the
-    # String 'default' entry {#sqs_client_receive_message_opts=} writes.
+    # given group. Does not copy the result.
     #
     # @api private
     # @param queue [String] the queue name
@@ -240,8 +253,6 @@ module Shoryuken
     # @return [Hash, nil] the options, nil when neither the queue nor the group has any
     def receive_message_opts_raw(queue, group)
       opts = sqs_client_receive_message_opts
-      return opts[queue] || opts[:default] || opts['default'] if group_name(group) == 'default'
-
       opts[queue] || opts[group]
     end
 
