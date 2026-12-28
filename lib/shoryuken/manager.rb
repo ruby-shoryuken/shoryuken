@@ -17,7 +17,11 @@ module Shoryuken
     # visibility timeout expired. ElasticMQ gives ReceiptHandleIsInvalid, SQS MessageNotInflight or InvalidParameterValue
     NOT_IN_FLIGHT_CODES = %w[ReceiptHandleIsInvalid MessageNotInflight InvalidParameterValue].freeze
 
-    private_constant :NOT_IN_FLIGHT_CODES
+    # Sequence numbers for :utilization_update events, shared by every group in this process so that a group
+    # keeps one sequence across launchers of the same process
+    UTILIZATION_SEQUENCE = Shoryuken::Helpers::AtomicCounter.new(0)
+
+    private_constant :NOT_IN_FLIGHT_CODES, :UTILIZATION_SEQUENCE
 
     # @return [String] the processing group name
     attr_reader :group
@@ -50,7 +54,8 @@ module Shoryuken
     #
     # @return [void]
     def start
-      fire_utilization_update_event
+      sequence_number, busy_processors = @in_flight_mutex.synchronize { utilization_snapshot }
+      fire_utilization_update_event(sequence_number, busy_processors)
       dispatch_loop
     end
 
@@ -273,12 +278,13 @@ module Shoryuken
     # @param finished [Boolean] false when the worker stopped before the job returned or raised
     # @return [void]
     def processor_done(queue, sqs_msg, finished)
-      @in_flight_mutex.synchronize do
+      sequence_number, busy_processors = @in_flight_mutex.synchronize do
         @in_flight.delete(sqs_msg)
         @killed << sqs_msg unless finished
         @processor_freed.signal
+        utilization_snapshot
       end
-      fire_utilization_update_event
+      fire_utilization_update_event(sequence_number, busy_processors)
 
       client_queue = Shoryuken::Client.queues(queue)
       return unless client_queue.fifo?
@@ -303,8 +309,11 @@ module Shoryuken
 
       logger.debug { "Assigning #{sqs_msg.message_id}" }
 
-      @in_flight_mutex.synchronize { @in_flight[sqs_msg] = true }
-      fire_utilization_update_event
+      sequence_number, busy_processors = @in_flight_mutex.synchronize do
+        @in_flight[sqs_msg] = true
+        utilization_snapshot
+      end
+      fire_utilization_update_event(sequence_number, busy_processors)
 
       # Completion runs in an ensure so it executes exactly once whether
       # processing succeeds or raises. The previous `.then { processor_done }
@@ -341,8 +350,11 @@ module Shoryuken
       # (@max_processors - busy) until dispatch stalls and the group stops
       # processing. The message was never processed, so we must not run the
       # FIFO message_processed callback - remove it directly instead.
-      @in_flight_mutex.synchronize { @in_flight.delete(sqs_msg) }
-      fire_utilization_update_event
+      sequence_number, busy_processors = @in_flight_mutex.synchronize do
+        @in_flight.delete(sqs_msg)
+        utilization_snapshot
+      end
+      fire_utilization_update_event(sequence_number, busy_processors)
       false
     end
 
@@ -417,15 +429,32 @@ module Shoryuken
       Process.kill('USR1', Process.pid) if Shoryuken.server?
     end
 
-    # Fires a utilization update event
+    # Takes the next sequence number and the busy count together. Call it while holding @in_flight_mutex, so the
+    # pair an event carries is the count at the moment it was numbered
     #
+    # @return [Array(Integer, Integer)] the sequence number and the busy count
+    def utilization_snapshot
+      [UTILIZATION_SEQUENCE.increment, @in_flight.size]
+    end
+
+    # Fires a utilization update event for this group.
+    #
+    # The sequence number and the busy count are taken together under @in_flight_mutex whenever the count
+    # changes, so within a group a higher sequence_number means a newer busy_processors even when the events
+    # fire out of order: a listener keeps the event with the highest sequence_number it sees for a group and
+    # drops the ones with a lower number. The numbers are unique and increasing per process, shared by all
+    # groups, and start again at 1 in a new process.
+    #
+    # @param sequence_number [Integer] the number taken with the busy count
+    # @param busy_processors [Integer] the group's busy count at that moment
     # @return [void]
-    def fire_utilization_update_event
+    def fire_utilization_update_event(sequence_number, busy_processors)
       fire_event(
         :utilization_update, false, {
           group: @group,
           max_processors: @max_processors,
-          busy_processors: busy
+          busy_processors: busy_processors,
+          sequence_number: sequence_number
         }
       )
     end

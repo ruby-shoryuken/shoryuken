@@ -148,11 +148,12 @@ RSpec.describe Shoryuken::Manager do
       expect(subject).to receive(:fire_event).with(
         :utilization_update,
         false,
-        {
+        hash_including(
           group: 'default',
           busy_processors: 1,
-          max_processors: 1
-        }
+          max_processors: 1,
+          sequence_number: an_instance_of(Integer)
+        )
       )
       expect(Shoryuken::Processor).to receive(:process).with(q, message)
       expect(Shoryuken.logger).to receive(:info).never
@@ -185,11 +186,12 @@ RSpec.describe Shoryuken::Manager do
         expect(subject).to receive(:fire_event).with(
           :utilization_update,
           false,
-          {
+          hash_including(
             group: 'default',
             busy_processors: 1,
-            max_processors: 1
-          }
+            max_processors: 1,
+            sequence_number: an_instance_of(Integer)
+          )
         )
         expect(subject).to receive(:fire_event).with(:dispatch, false, queue_name: q.name)
         allow(subject).to receive(:batched_queue?).with(q).and_return(true)
