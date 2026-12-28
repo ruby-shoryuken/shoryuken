@@ -164,8 +164,10 @@ def expect_merged_default_group(dir, queues_queue, group_queue)
   end
 
   assert(status.success?, "the process must exit cleanly, got #{status.inspect}: #{output}")
-  assert_equal(['from_groups'], File.readlines(processed).map(&:chomp),
-               "only the group's message must be processed: #{output}")
+  assert_equal(
+    ['from_groups'], File.readlines(processed).map(&:chomp),
+    "only the group's message must be processed: #{output}"
+  )
   assert_equal(["#{group_queue}\n"], File.readlines(polls).uniq, "the group strategy must poll only #{group_queue}")
   assert_equal(1, queue_size(queues_queue), "the queues: message must stay in SQS: #{output}")
   assert_equal(0, queue_size(group_queue), 'the polled message must be deleted')

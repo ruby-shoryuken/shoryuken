@@ -457,9 +457,8 @@ module Shoryuken
 
     private
 
-    # Returns the name a group is keyed by: a YAML `groups: default:` arrives as the Symbol :default
-    # after key symbolization, but it is the same group as the String 'default' that `queues:` and
-    # {#add_group} use
+    # Returns the name a group is keyed by: a YAML `groups: default:` arrives as the Symbol :default after key
+    # symbolization, but it is the same group as the String 'default' that `queues:` and {#add_group} use
     #
     # @param group [String, Symbol] the group name as written
     # @return [String] the name of the group in {#groups}
