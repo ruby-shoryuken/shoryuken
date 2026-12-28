@@ -447,9 +447,10 @@ module Shoryuken
     #
     # The sequence number and the busy count are taken together under @in_flight_mutex whenever the count
     # changes, so within a group a higher sequence_number means a newer busy_processors even when the events
-    # fire out of order: a listener keeps the event with the highest sequence_number it sees for a group and
-    # drops the ones with a lower number. The numbers are unique and increasing per process, shared by all
-    # groups, and start again at 1 in a new process.
+    # fire out of order: a listener can keep the event with the highest sequence_number it sees for a group
+    # and drop the ones with a lower number, which then always ends at the group's real busy count. The
+    # numbers are unique and increasing per process and shared by all groups; numbers taken in different
+    # processes are not comparable.
     #
     # @param sequence_number [Integer] the number taken with the busy count
     # @param busy_processors [Integer] the group's busy count at that moment

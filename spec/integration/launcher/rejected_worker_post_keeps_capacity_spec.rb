@@ -86,4 +86,10 @@ assert_equal(
   'the start event and each rejected worker post must be followed by an event reporting the rolled-back ' \
   "busy count, got: #{busy_values.inspect}"
 )
+sequences = DT[:utilization].map { |u| u[:sequence_number] }
+assert_equal(
+  sequences.uniq.sort,
+  sequences,
+  "the sequence numbers must be unique and grow with the events, got: #{sequences.inspect}"
+)
 assert_equal(0, queue_size(queue_name))

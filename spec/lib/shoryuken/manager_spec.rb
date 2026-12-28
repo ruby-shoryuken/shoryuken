@@ -65,6 +65,32 @@ RSpec.describe Shoryuken::Manager do
     end
   end
 
+  describe 'utilization sequence numbers' do
+    it 'continue across managers of one process, so a later manager gets the higher numbers' do
+      first = Shoryuken::Manager.new('default', fetcher, polling_strategy, concurrency, executor)
+      second = Shoryuken::Manager.new('default', fetcher, polling_strategy, concurrency, executor)
+      first_numbers = []
+      second_numbers = []
+      allow(first).to receive(:fire_event) do |event, _async, payload|
+        first_numbers << payload[:sequence_number] if event == :utilization_update
+      end
+      allow(second).to receive(:fire_event) do |event, _async, payload|
+        second_numbers << payload[:sequence_number] if event == :utilization_update
+      end
+
+      first.quiet
+      second.quiet
+      first.start
+      second.start
+
+      expect(first_numbers).not_to be_empty
+      expect(second_numbers).not_to be_empty
+      # A second launcher of the same group must not start again at 1, or a listener that keeps the
+      # highest number would drop all of its events
+      expect(second_numbers.min).to be > first_numbers.max
+    end
+  end
+
   describe '#await_dispatching_in_progress' do
     it 'returns for repeated graceful stops' do
       subject.stop_new_dispatching

@@ -3,8 +3,8 @@
 - Fix: the `:utilization_update` payload carries a `sequence_number` that orders its busy count against the
   group's other events
   - Two workers of one group that finish together could deliver their events in the wrong order, so a listener
-    kept an old busy count and the group looked busy while it was idle; a listener now keeps the event with the
-    highest `sequence_number` it sees for a group and drops the ones with a lower number
+    kept an old busy count and the group looked busy while it was idle; a listener can now keep the event with
+    the highest `sequence_number` it sees for a group and drop the ones with a lower number
 
 - Breaking: a repeated `-q`/`--queues` appends to the queue list instead of replacing it
   - `shoryuken start -q a -q b` now also processes the queues of the earlier `-q`: they were dropped and their
