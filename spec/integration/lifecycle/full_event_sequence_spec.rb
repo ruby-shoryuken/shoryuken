@@ -15,7 +15,7 @@ def parse_events(log)
 end
 
 def utilization_sequences(log)
-  log.scan(/lifecycle event: utilization_update (\{.*\})$/).map { |payload| JSON.parse(payload)['sequence_number'] }
+  log.scan(/lifecycle event: utilization_update (\{.*\})$/).map { |(payload)| JSON.parse(payload)['sequence_number'] }
 end
 
 setup_sqs

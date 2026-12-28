@@ -79,4 +79,11 @@ assert_equal(
   'the group must keep processing after rejected worker posts'
 )
 assert_equal(0, DT[:utilization].last[:busy_processors])
+busy_values = DT[:utilization].map { |u| u[:busy_processors] }
+assert_equal(
+  [0] + Array.new(REJECTED_POSTS) { [1, 0] }.flatten,
+  busy_values.first(2 * REJECTED_POSTS + 1),
+  'the start event and each rejected worker post must be followed by an event reporting the rolled-back ' \
+  "busy count, got: #{busy_values.inspect}"
+)
 assert_equal(0, queue_size(queue_name))
