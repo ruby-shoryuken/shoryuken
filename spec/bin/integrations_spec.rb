@@ -6,17 +6,17 @@ RSpec.describe IntegrationRunner do
   before { allow(Etc).to receive(:nprocessors).and_return(2) }
 
   describe 'jobs option' do
-    it 'runs one spec per CPU without it' do
+    it 'runs two specs per CPU without it' do
       runner = described_class.new(%w[-v fifo])
 
-      expect(runner.jobs).to eq(2)
+      expect(runner.jobs).to eq(4)
       expect(runner.filters).to eq(%w[fifo])
     end
 
     it 'keeps a filter that contains -j' do
       runner = described_class.new(%w[worker-jobs])
 
-      expect(runner.jobs).to eq(2)
+      expect(runner.jobs).to eq(4)
       expect(runner.filters).to eq(%w[worker-jobs])
     end
 
