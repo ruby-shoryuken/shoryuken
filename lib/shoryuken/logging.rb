@@ -31,16 +31,14 @@ module Shoryuken
       #   when it was longer
       def sanitize_log_text(text)
         text = text.to_s
-        # ascii_only? first: a plain worker name reaches this as US-ASCII; only other or invalid
-        # bytes need the re-encode, a valid ASCII or UTF-8 string can go to the checks below as it is
+        # ascii_only? first: a plain worker name reaches this as US-ASCII; only other or invalid bytes
+        # need the re-encode
         unless text.ascii_only? || text.encoding == Encoding::UTF_8 && text.valid_encoding?
           text = text.dup.force_encoding(Encoding::UTF_8).scrub('?')
         end
 
         # Cut before escaping: escaping expands each control character, so cutting after could split an escape
         text = "#{text[0, MAX_LOG_TEXT_LENGTH]}..." if text.length > MAX_LOG_TEXT_LENGTH
-        # ASCII-only text cannot carry the non-ASCII ranges, so the ASCII-only regex matches the same
-        # characters there and scans cheaper
         return text unless text.match?(text.ascii_only? ? ASCII_LOG_TEXT_CONTROL_CHARS : LOG_TEXT_CONTROL_CHARS)
 
         text.gsub(LOG_TEXT_CONTROL_CHARS) { |char| char.dump[1..-2] }
