@@ -16,7 +16,11 @@ module Shoryuken
     # Control characters and line separators that could split a log line
     LOG_TEXT_CONTROL_CHARS = /[\u0000-\u001F\u007F-\u009F\u2028\u2029]/
 
-    private_constant :MAX_LOG_TEXT_LENGTH, :LOG_TEXT_CONTROL_CHARS
+    # The same characters as they can appear in ASCII-only text; the non-ASCII ranges of the full
+    # regex force a multi-byte scan even for an ASCII-only string
+    ASCII_LOG_TEXT_CONTROL_CHARS = /[\x00-\x1F\x7F]/
+
+    private_constant :MAX_LOG_TEXT_LENGTH, :LOG_TEXT_CONTROL_CHARS, :ASCII_LOG_TEXT_CONTROL_CHARS
 
     class << self
       # Escapes control characters and limits the length of text taken from a message before it reaches the log,
@@ -27,15 +31,17 @@ module Shoryuken
       #   when it was longer
       def sanitize_log_text(text)
         text = text.to_s
-        # ascii_only? first: a plain worker name reaches this as US-ASCII, and a valid ASCII or UTF-8
-        # string is already safe; only other or invalid bytes need the re-encode
+        # ascii_only? first: a plain worker name reaches this as US-ASCII; only other or invalid
+        # bytes need the re-encode, a valid ASCII or UTF-8 string can go to the checks below as it is
         unless text.ascii_only? || text.encoding == Encoding::UTF_8 && text.valid_encoding?
           text = text.dup.force_encoding(Encoding::UTF_8).scrub('?')
         end
 
         # Cut before escaping: escaping expands each control character, so cutting after could split an escape
         text = "#{text[0, MAX_LOG_TEXT_LENGTH]}..." if text.length > MAX_LOG_TEXT_LENGTH
-        return text unless text.match?(LOG_TEXT_CONTROL_CHARS)
+        # ASCII-only text cannot carry the non-ASCII ranges, so the ASCII-only regex matches the same
+        # characters there and scans cheaper
+        return text unless text.match?(text.ascii_only? ? ASCII_LOG_TEXT_CONTROL_CHARS : LOG_TEXT_CONTROL_CHARS)
 
         text.gsub(LOG_TEXT_CONTROL_CHARS) { |char| char.dump[1..-2] }
       end

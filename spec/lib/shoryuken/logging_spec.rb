@@ -301,7 +301,9 @@ RSpec.describe Shoryuken::Logging do
     end
 
     it 'escapes other C0 and DEL control characters' do
-      expect(described_class.sanitize_log_text("\x01\x7F")).to eq('\\x01\\x7F')
+      expect(described_class.sanitize_log_text("\x00")).to eq('\\x00')
+      expect(described_class.sanitize_log_text("\x01")).to eq('\\x01')
+      expect(described_class.sanitize_log_text("\x7F")).to eq('\\x7F')
     end
 
     it 'escapes C1 control characters and line separators' do
