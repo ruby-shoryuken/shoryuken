@@ -57,7 +57,7 @@ with_queue_and_dir do |queue, _dir|
   DT[:jobs].each do |job|
     skip_unless(
       RUBY_ENGINE != 'jruby',
-      'JRuby 10.0 does not call the fiber scheduler hooks from sleep (jruby/jruby#10027)'
+      'the task-overlap timing: JRuby 10.0 does not call the fiber scheduler hooks from sleep (jruby/jruby#10027)'
     ) do
       assert(job[:elapsed] < 0.9, "the tasks must overlap, took #{job[:elapsed]}s")
     end

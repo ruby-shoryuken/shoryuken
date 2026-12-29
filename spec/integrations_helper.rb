@@ -83,7 +83,7 @@ module IntegrationsHelper
     if condition
       yield
     else
-      puts "SKIP: #{reason}"
+      puts "Skipping #{reason}"
     end
   end
 

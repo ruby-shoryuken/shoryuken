@@ -103,7 +103,10 @@ assert(failing_adapter.wait_for_pending_sends(15), 'a failed send must not block
 assert_equal(1, DT[:errors].size, 'the failed send must reach the error handler')
 
 # --- A forked child does not wait for the parent's in-flight send -----------
-skip_unless(Process.respond_to?(:fork), 'fork is not available on this platform') do
+skip_unless(
+  Process.respond_to?(:fork),
+  'the forked-child drain check: fork is not available on this platform'
+) do
   DT.clear
   ActiveJob::Base.queue_adapter = adapter
 
