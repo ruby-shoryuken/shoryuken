@@ -312,7 +312,7 @@ module Shoryuken
     # Validates that all configured queues exist in SQS
     #
     # @return [void]
-    # @raise [ArgumentError] if any queues do not exist
+    # @raise [Errors::QueueNotFoundError] if any queues do not exist
     def validate_queues
       return Shoryuken.logger.warn { 'No queues supplied' } if Shoryuken.ungrouped_queues.empty?
 
