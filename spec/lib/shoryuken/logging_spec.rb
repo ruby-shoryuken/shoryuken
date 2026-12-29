@@ -291,6 +291,11 @@ RSpec.describe Shoryuken::Logging do
       expect(described_class.sanitize_log_text('ActiveJob/TestJob')).to eq('ActiveJob/TestJob')
     end
 
+    it 'returns a clean US-ASCII name as the same object' do
+      name = String.new('TestWorker').force_encoding(Encoding::US_ASCII)
+      expect(described_class.sanitize_log_text(name)).to be(name)
+    end
+
     it 'escapes newline, carriage return and escape characters' do
       expect(described_class.sanitize_log_text("a\nb\rc\ed")).to eq('a\\nb\\rc\\ed')
     end

@@ -27,7 +27,9 @@ module Shoryuken
       #   when it was longer
       def sanitize_log_text(text)
         text = text.to_s
-        unless text.encoding == Encoding::UTF_8 && text.valid_encoding?
+        # ascii_only? first: a plain worker name reaches this as US-ASCII, and a valid ASCII or UTF-8
+        # string is already safe; only other or invalid bytes need the re-encode
+        unless text.ascii_only? || text.encoding == Encoding::UTF_8 && text.valid_encoding?
           text = text.dup.force_encoding(Encoding::UTF_8).scrub('?')
         end
 
