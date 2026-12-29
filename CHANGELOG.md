@@ -1,8 +1,8 @@
 ## [Unreleased]
 
 - Fix: log lines escape control characters from messages and cut long message text to 200 characters
-  - A job class name, a `shoryuken_class` message attribute or an exception message with newlines no longer write
-    extra log lines: the control characters are written escaped (`\n`, `\e`, `\u0085`)
+  - A job class name or an exception message with newlines no longer writes extra log lines: the control
+    characters are written escaped (`\n`, `\e`, `\u0085`)
   - Text longer than 200 characters is cut and the cut is marked with `...`; a multi-line exception message from
     user code now logs as one escaped line
 

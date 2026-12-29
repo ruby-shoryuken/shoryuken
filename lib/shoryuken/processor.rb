@@ -73,7 +73,10 @@ module Shoryuken
     def call_exception_handler(handler, error)
       handler.call(error, queue, sqs_msg)
     rescue StandardError => e
-      logger.error { "Exception handler #{exception_handler_label(handler)} failed: #{e.class}: #{e.message}" }
+      logger.error do
+        "Exception handler #{exception_handler_label(handler)} failed: #{e.class}: " \
+        "#{Shoryuken::Logging.sanitize_log_text(e.message)}"
+      end
     end
 
     # Names an exception handler for the log without its state: a handler object can hold a token or a webhook URL

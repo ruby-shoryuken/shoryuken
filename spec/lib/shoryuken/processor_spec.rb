@@ -201,6 +201,18 @@ RSpec.describe Shoryuken::Processor do
         expect(messages).to eq(["Exception handler #{failing_handler.inspect} failed: ArgumentError: notifier down"])
       end
 
+      it 'escapes newlines in a failed handler message into one line' do
+        escaping_handler = ->(_error, _queue, _sqs_msg) { raise ArgumentError, "notify failed\nsecond" }
+        Shoryuken.exception_handlers = [escaping_handler]
+        messages = []
+        allow(Shoryuken.logger).to receive(:error) { |&block| messages << block.call }
+
+        expect { subject.process }.to raise_error(RuntimeError, 'job failed')
+        expect(messages).to eq(
+          ["Exception handler #{escaping_handler.inspect} failed: ArgumentError: notify failed\\nsecond"]
+        )
+      end
+
       it 'logs a handler object by its class name, not its state' do
         stub_const(
           'WebhookNotifier',

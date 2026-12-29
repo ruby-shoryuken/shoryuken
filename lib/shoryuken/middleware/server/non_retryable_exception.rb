@@ -62,11 +62,9 @@ module Shoryuken
           # Handle batch messages
           messages = sqs_msg.is_a?(Array) ? sqs_msg : [sqs_msg]
 
-          error = Shoryuken::Logging.sanitize_log_text(e.message)
-
           logger.warn do
             "Non-retryable exception #{e.class} occurred for message(s) #{messages.map(&:message_id).join(', ')}. " \
-            "Deleting message(s) immediately. Error: #{error}"
+            "Deleting message(s) immediately. Error: #{Shoryuken::Logging.sanitize_log_text(e.message)}"
           end
 
           logger.debug { e.backtrace.join("\n") } if e.backtrace

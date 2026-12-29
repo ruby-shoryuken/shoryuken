@@ -52,8 +52,10 @@ module Shoryuken
               raise
             end
 
-            error = Shoryuken::Logging.sanitize_log_text(e.message)
-            logger.warn { "Message #{sqs_msg.message_id} will attempt retry due to error: #{error}" }
+            logger.warn do
+              "Message #{sqs_msg.message_id} will attempt retry due to error: " \
+              "#{Shoryuken::Logging.sanitize_log_text(e.message)}"
+            end
             # since we didn't raise, lets log the backtrace for debugging purposes.
             logger.debug { e.backtrace.join("\n") } unless e.backtrace.nil?
           end

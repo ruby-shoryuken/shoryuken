@@ -24,7 +24,8 @@ module Shoryuken
 
     class << self
       # Escapes control characters and limits the length of text taken from a message before it reaches the log,
-      # so that one message cannot write several log lines or grow one without bound. Non-ASCII text stays as it is.
+      # so that one message cannot write several log lines or grow one without bound. Non-ASCII text stays
+      # readable: valid UTF-8 is kept as it is, text in another encoding is converted to UTF-8.
       #
       # @param text [Object] the value to log
       # @return [String] the text with control characters escaped, cut to the maximum length and marked with `...`
@@ -34,7 +35,18 @@ module Shoryuken
         # ascii_only? first: a plain worker name reaches this as US-ASCII; only other or invalid bytes
         # need the re-encode
         unless text.ascii_only? || text.encoding == Encoding::UTF_8 && text.valid_encoding?
-          text = text.dup.force_encoding(Encoding::UTF_8).scrub('?')
+          text =
+            if [Encoding::UTF_8, Encoding::BINARY].include?(text.encoding)
+              # relabel, not convert: binary text often already holds UTF-8 bytes
+              text.dup.force_encoding(Encoding::UTF_8).scrub('?')
+            else
+              begin
+                text.encode(Encoding::UTF_8, invalid: :replace, undef: :replace, replace: '?')
+              rescue Encoding::ConverterNotFoundError
+                # UTF-7 has no transcoder, so encode raises instead of converting
+                text.dup.force_encoding(Encoding::UTF_8).scrub('?')
+              end
+            end
         end
 
         # Cut before escaping: escaping expands each control character, so cutting after could split an escape

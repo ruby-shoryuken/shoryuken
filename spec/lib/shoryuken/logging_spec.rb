@@ -303,6 +303,7 @@ RSpec.describe Shoryuken::Logging do
     it 'escapes other C0 and DEL control characters' do
       expect(described_class.sanitize_log_text("\x00")).to eq('\\x00')
       expect(described_class.sanitize_log_text("\x01")).to eq('\\x01')
+      expect(described_class.sanitize_log_text("\x1F")).to eq('\\x1F')
       expect(described_class.sanitize_log_text("\x7F")).to eq('\\x7F')
     end
 
@@ -312,6 +313,22 @@ RSpec.describe Shoryuken::Logging do
 
     it 'keeps non-ASCII text readable' do
       expect(described_class.sanitize_log_text('Żółw-Job')).to eq('Żółw-Job')
+    end
+
+    it 'converts text in another encoding so it stays readable' do
+      latin1 = "caf\xe9 introuvable".dup.force_encoding(Encoding::ISO_8859_1)
+      expect(described_class.sanitize_log_text(latin1)).to eq('café introuvable')
+      shift_jis = "\x93\xfa\x96\x7b\x8c\xea".dup.force_encoding(Encoding::Shift_JIS)
+      expect(described_class.sanitize_log_text(shift_jis)).to eq('日本語')
+    end
+
+    it 'relabels binary text that holds UTF-8 bytes' do
+      expect(described_class.sanitize_log_text('Żółw'.b)).to eq('Żółw')
+    end
+
+    it 'replaces undecodable bytes when the encoding has no converter' do
+      utf7 = "caf\xe9".dup.force_encoding(Encoding::UTF_7)
+      expect(described_class.sanitize_log_text(utf7)).to eq('caf?')
     end
 
     it 'cuts text longer than 200 characters and marks the cut' do
