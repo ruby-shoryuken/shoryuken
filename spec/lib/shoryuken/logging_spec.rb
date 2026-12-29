@@ -326,6 +326,18 @@ RSpec.describe Shoryuken::Logging do
       expect(described_class.sanitize_log_text('Żółw'.b)).to eq('Żółw')
     end
 
+    it 'relabels US-ASCII text that holds UTF-8 bytes' do
+      us_ascii = 'Żółw'.dup.force_encoding(Encoding::US_ASCII)
+      expect(described_class.sanitize_log_text(us_ascii)).to eq('Żółw')
+    end
+
+    it 'replaces bytes that cannot be converted' do
+      shift_jis = "a\xFFb".dup.force_encoding(Encoding::Shift_JIS)
+      expect(described_class.sanitize_log_text(shift_jis)).to eq('a?b')
+      windows = "a\x81b".dup.force_encoding(Encoding::Windows_1252)
+      expect(described_class.sanitize_log_text(windows)).to eq('a?b')
+    end
+
     it 'replaces undecodable bytes when the encoding has no converter' do
       utf7 = "caf\xe9".dup.force_encoding(Encoding::UTF_7)
       expect(described_class.sanitize_log_text(utf7)).to eq('caf?')

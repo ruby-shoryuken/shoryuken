@@ -36,17 +36,20 @@ module Shoryuken
         # need the re-encode
         unless text.ascii_only? || text.encoding == Encoding::UTF_8 && text.valid_encoding?
           text =
-            if [Encoding::UTF_8, Encoding::BINARY].include?(text.encoding)
-              # relabel, not convert: binary text often already holds UTF-8 bytes
-              text.dup.force_encoding(Encoding::UTF_8).scrub('?')
+            if [Encoding::UTF_8, Encoding::BINARY, Encoding::US_ASCII].include?(text.encoding)
+              # relabel, not convert: BINARY and US-ASCII text often already holds UTF-8 bytes,
+              # US-ASCII under LANG=C
+              text.dup.force_encoding(Encoding::UTF_8)
             else
               begin
                 text.encode(Encoding::UTF_8, invalid: :replace, undef: :replace, replace: '?')
               rescue Encoding::ConverterNotFoundError
                 # UTF-7 has no transcoder, so encode raises instead of converting
-                text.dup.force_encoding(Encoding::UTF_8).scrub('?')
+                text.dup.force_encoding(Encoding::UTF_8)
               end
             end
+          # encode can return invalid UTF-8, for example from CESU-8
+          text = text.scrub('?')
         end
 
         # Cut before escaping: escaping expands each control character, so cutting after could split an escape
