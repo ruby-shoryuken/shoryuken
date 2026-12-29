@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+- Breaking: the default shutdown `timeout` is 25 s instead of 8
+  - A platform that waits less than 30 s after SIGTERM can kill the process before the 25 s are up: set
+    `timeout: 8` or lower there, such as plain `docker stop` (10 s) or Fly.io (5 s)
+
 - Breaking: a repeated `-q`/`--queues` appends to the queue list instead of replacing it
   - `shoryuken start -q a -q b` now also processes the queues of the earlier `-q`: they were dropped and their
     messages stayed in SQS

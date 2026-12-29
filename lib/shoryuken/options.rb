@@ -11,7 +11,7 @@ module Shoryuken
       queues: [],
       aws: {},
       delay: 0.0,
-      timeout: 8,
+      timeout: 25,
       lifecycle_events: {
         startup: [],
         dispatch: [],
