@@ -22,6 +22,17 @@
     checkpoint
   - `Launcher#quiet` does the same in a process that runs its own launcher
 
+- Breaking: `shoryuken check` and `shoryuken start` fail for a key of `Shoryuken.default_worker_options` that is not
+  a worker option
+  - Workers read these options with String keys, so a typo such as
+    `Shoryuken.default_worker_options['auto_delte'] = true` was ignored without a warning and had no effect
+  - `[FAIL] Shoryuken.default_worker_options.auto_delte is not a known worker option` for an unknown key
+  - Both commands now exit 1 for a configuration that passed `check` and booted before, and
+    `Shoryuken::EnvironmentLoader.load_for_rails_console` raises `Shoryuken::Errors::InvalidConfigurationError`
+  - `shoryuken start -d` exits 1 without `-r`; with `-r` the daemon logs the `[FAIL]` line to its logfile and
+    stops while the launching command exits 0, as for other errors in required files
+  - keys written after the CLI has booted, or in a process that runs neither `check` nor `start`, are not checked
+
 - Fix: `Queue` builds the right URL for a queue ARN in the China partition (`arn:aws-cn:sqs:...`) and the isolated AWS regions, instead of a host without the `.cn` suffix
 
 - Fix: a failed `GetQueueAttributes` request for the queue's visibility timeout no longer fails the job
