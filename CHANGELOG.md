@@ -4,7 +4,8 @@
   - `shoryuken start -q a -q b` now also processes the queues of the earlier `-q`: they were dropped and their
     messages stayed in SQS
   - `shoryuken start -q a -q b` exits 1 when a queue of an earlier `-q` does not exist: the process booted and
-    processed only the queues of the last `-q`
+    processed only the queues of the last `-q`; with `-d` and `-r` (or `require` in the config file) the queues
+    load after the fork, so the command exits 0 and the error is only in the log file
   - `shoryuken check -q a -q b` now validates the queues of every `-q`: a queue of an earlier `-q` that does not
     exist or has no worker made `check` print `Configuration OK` and exit 0, now it reports the problem and
     exits 1
@@ -115,7 +116,9 @@
     processed the queues `a` and `b`, `start -L -- x` logged to `x`)
   - A queue name after `--` that is `-` plus letters reaches the queue: Thor split it into switches when at least
     one letter was a short option of the command, so the command failed (`sqs purge -- -queue`, because of `-e`) or
-    ran on another queue (`sqs dump -- -qd` emptied the queue `-q`)
+    ran on another queue (`sqs dump -- -qd` emptied the queue `-q`). A name after `--` that is not `-` plus letters
+    but still reads as an option reaches the queue too: Thor gave a usage error for `sqs dump -- -n5` and
+    `sqs purge -- --endpoint`
 
 - Enhancement: `Shoryuken.configure` yields the options in every process, `shoryuken start` included: the block form
   next to `configure_server` and `configure_client` for settings that both the server and the processes that send
@@ -762,7 +765,7 @@
 
 - Fix: Raise ArgumentError when using delay with FIFO queues
   - FIFO queues do not support per-message DelaySeconds
-  - Previously caused confusing AWS errors with ActiveJob's `retry_on` (Rails 6.1+ defaults to `wait: 3.seconds`)
+  - Previously caused confusing AWS errors with ActiveJob's `retry_on` (Rails 5.1+ defaults to `wait: 3.seconds`)
   - Now raises clear ArgumentError with guidance to use `wait: 0`
   - Fixes #924
 
