@@ -813,11 +813,22 @@ RSpec.describe Shoryuken::EnvironmentLoader do
     context 'when the defaults hold two non-String keys' do
       before { Shoryuken.default_worker_options = { auto_delete: true, 1 => 'x' } }
 
-      it 'fails check with one line per key, naming its class' do
+      it 'fails check with one line per key' do
         expect { subject.check }.to raise_error(
           Shoryuken::Errors::InvalidConfigurationError,
           "Shoryuken.default_worker_options takes String keys only: use 'auto_delete' instead of the Symbol key\n" \
-          "Shoryuken.default_worker_options takes String keys only: use '1' instead of the Integer key"
+          'Shoryuken.default_worker_options.1 is not a known worker option'
+        )
+      end
+    end
+
+    context 'when a mistyped Symbol key is set' do
+      before { Shoryuken.default_worker_options = { auto_delte: true } }
+
+      it 'fails check with the unknown-key message instead of naming an unknown String key' do
+        expect { subject.check }.to raise_error(
+          Shoryuken::Errors::InvalidConfigurationError,
+          'Shoryuken.default_worker_options.auto_delte is not a known worker option'
         )
       end
     end

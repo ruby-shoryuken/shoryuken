@@ -66,7 +66,7 @@
   - Workers read these options with String keys, so `Shoryuken.default_worker_options = { auto_delete: true }` and
     `Shoryuken.default_worker_options[:auto_delete] = true` were ignored without a warning
   - `[FAIL] Shoryuken.default_worker_options takes String keys only: use 'auto_delete' instead of the Symbol key`
-    for a Symbol key
+    for a known Symbol key
   - Both commands now exit 1 for a configuration that passed `check` and booted before, and
     `Shoryuken::EnvironmentLoader.load_for_rails_console` raises `Shoryuken::Errors::InvalidConfigurationError`
   - `shoryuken start -d` exits 1 without `-r`; with `-r` the daemon logs the `[FAIL]` line to its logfile and

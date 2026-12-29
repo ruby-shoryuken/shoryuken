@@ -400,20 +400,19 @@ module Shoryuken
     end
 
     # Returns a problem for each key of the global default worker options that is not a String or is not a worker
-    # option Shoryuken reads: workers read these options with String keys, so any other key is ignored
+    # option Shoryuken reads: workers read these options with String keys, so any other key is ignored. A non-String
+    # key whose name is unknown gets the unknown-key message, so no problem suggests a key Shoryuken rejects
     #
     # @return [Array<String>] one message per bad key
     def default_worker_options_problems
       unknown_message = Contracts::Worker.error_messages.fetch('unknown')
 
       Shoryuken.default_worker_options.filter_map do |key, _|
-        unless key.is_a?(String)
-          next "Shoryuken.default_worker_options takes String keys only: use '#{key}' instead of the #{key.class.name} key"
-        end
+        next "Shoryuken.default_worker_options.#{key} #{unknown_message}" unless Contracts::Worker.known_key?(key)
 
-        next if Contracts::Worker.known_key?(key)
+        next if key.is_a?(String)
 
-        "Shoryuken.default_worker_options.#{key} #{unknown_message}"
+        "Shoryuken.default_worker_options takes String keys only: use '#{key}' instead of the #{key.class.name} key"
       end
     end
 
