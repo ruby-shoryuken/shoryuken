@@ -35,21 +35,18 @@ module Shoryuken
         # ascii_only? first: a plain worker name reaches this as US-ASCII; only other or invalid bytes
         # need the re-encode
         unless text.ascii_only? || text.encoding == Encoding::UTF_8 && text.valid_encoding?
-          text =
-            if [Encoding::UTF_8, Encoding::BINARY, Encoding::US_ASCII].include?(text.encoding)
-              # relabel, not convert: BINARY and US-ASCII text often already holds UTF-8 bytes,
-              # US-ASCII under LANG=C
-              text.dup.force_encoding(Encoding::UTF_8)
-            else
-              begin
-                text.encode(Encoding::UTF_8, invalid: :replace, undef: :replace, replace: '?')
-              rescue Encoding::ConverterNotFoundError
-                # UTF-7 has no transcoder, so encode raises instead of converting
-                text.dup.force_encoding(Encoding::UTF_8)
-              end
+          # Not converted, only relabelled below: BINARY and US-ASCII text (the latter under LANG=C) often already
+          # holds UTF-8 bytes
+          unless [Encoding::UTF_8, Encoding::BINARY, Encoding::US_ASCII].include?(text.encoding)
+            begin
+              text = text.encode(Encoding::UTF_8, invalid: :replace, undef: :replace, replace: '?')
+            rescue Encoding::ConverterNotFoundError
+              # UTF-7 has no transcoder, so encode raises instead of converting
             end
-          # encode can return invalid UTF-8, for example from CESU-8
-          text = text.scrub('?')
+          end
+          # encode can mark invalid output as valid (for example from CESU-8) and scrub trusts that mark:
+          # b drops it, so the bytes are checked again
+          text = text.b.force_encoding(Encoding::UTF_8).scrub('?')
         end
 
         # Cut before escaping: escaping expands each control character, so cutting after could split an escape

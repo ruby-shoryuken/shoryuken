@@ -338,6 +338,11 @@ RSpec.describe Shoryuken::Logging do
       expect(described_class.sanitize_log_text(windows)).to eq('a?b')
     end
 
+    it 'replaces invalid bytes left by the conversion' do
+      cesu8 = "\xEF\xDF\xBD".dup.force_encoding(Encoding::CESU_8)
+      expect(described_class.sanitize_log_text(cesu8)).to eq('??')
+    end
+
     it 'replaces undecodable bytes when the encoding has no converter' do
       utf7 = "caf\xe9".dup.force_encoding(Encoding::UTF_7)
       expect(described_class.sanitize_log_text(utf7)).to eq('caf?')
