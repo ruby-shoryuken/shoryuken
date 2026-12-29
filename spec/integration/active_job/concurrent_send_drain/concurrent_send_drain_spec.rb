@@ -103,25 +103,27 @@ assert(failing_adapter.wait_for_pending_sends(15), 'a failed send must not block
 assert_equal(1, DT[:errors].size, 'the failed send must reach the error handler')
 
 # --- A forked child does not wait for the parent's in-flight send -----------
-DT.clear
-ActiveJob::Base.queue_adapter = adapter
+skip_unless(Process.respond_to?(:fork), 'fork is not available on this platform') do
+  DT.clear
+  ActiveJob::Base.queue_adapter = adapter
 
-DrainTestJob.perform_later('sent by the parent')
+  DrainTestJob.perform_later('sent by the parent')
 
-reader, writer = IO.pipe
-child = fork do
-  reader.close
-  started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-  drained = adapter.wait_for_pending_sends(5)
-  writer.write("#{drained} #{Process.clock_gettime(Process::CLOCK_MONOTONIC) - started}")
+  reader, writer = IO.pipe
+  child = fork do
+    reader.close
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    drained = adapter.wait_for_pending_sends(5)
+    writer.write("#{drained} #{Process.clock_gettime(Process::CLOCK_MONOTONIC) - started}")
+    writer.close
+    exit!(0)
+  end
   writer.close
-  exit!(0)
-end
-writer.close
-child_drained, child_elapsed = reader.read.split
-Process.wait(child)
+  child_drained, child_elapsed = reader.read.split
+  Process.wait(child)
 
-assert_equal('true', child_drained, "the forked child's drain must not report the parent's send as pending")
-assert(child_elapsed.to_f < 1, "the forked child's drain must return at once, took #{child_elapsed}s")
-assert(adapter.wait_for_pending_sends(15), "the parent's drain must still wait for its own send")
-assert_equal(1, DT[:sent].size, "the parent's send should have completed during its drain")
+  assert_equal('true', child_drained, "the forked child's drain must not report the parent's send as pending")
+  assert(child_elapsed.to_f < 1, "the forked child's drain must return at once, took #{child_elapsed}s")
+  assert(adapter.wait_for_pending_sends(15), "the parent's drain must still wait for its own send")
+  assert_equal(1, DT[:sent].size, "the parent's send should have completed during its drain")
+end

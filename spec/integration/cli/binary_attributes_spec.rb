@@ -68,14 +68,19 @@ with_queue_and_dir do |queue, dir|
 end
 
 # --- a dump that stops while it writes ---
-with_queue_and_dir do |queue, dir|
-  Shoryuken::Client.sqs.send_message(queue_url: queue_url(queue), message_body: 'kept')
+skip_unless(
+  RUBY_ENGINE != 'jruby',
+  'JRuby ends the JVM on INT without running Interrupt handlers or ensure blocks (jruby/jruby#1639)'
+) do
+  with_queue_and_dir do |queue, dir|
+    Shoryuken::Client.sqs.send_message(queue_url: queue_url(queue), message_body: 'kept')
 
-  status, output = run_shoryuken_sqs_until('dump', queue, '-p', dir, signal: 'INT') do
-    Dir[File.join(dir, '*.jsonl')].any?
+    status, output = run_shoryuken_sqs_until('dump', queue, '-p', dir, signal: 'INT') do
+      Dir[File.join(dir, '*.jsonl')].any?
+    end
+
+    refute(status.success?, "an interrupted dump must exit with a non-zero status, got: #{output}")
+    assert_equal([], Dir[File.join(dir, '*')], 'a dump that stops must leave no file')
+    assert_equal(1, queue_size(queue), 'a dump that stops must delete no message')
   end
-
-  refute(status.success?, "an interrupted dump must exit with a non-zero status, got: #{output}")
-  assert_equal([], Dir[File.join(dir, '*')], 'a dump that stops must leave no file')
-  assert_equal(1, queue_size(queue), 'a dump that stops must delete no message')
 end

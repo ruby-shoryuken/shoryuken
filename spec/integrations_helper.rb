@@ -77,6 +77,16 @@ module IntegrationsHelper
     assert(!condition, message)
   end
 
+  # Runs a scenario part the platform cannot execute, printing a skip line so
+  # the rest of the scenario still runs instead of the process exiting early.
+  def skip_unless(condition, reason)
+    if condition
+      yield
+    else
+      puts "SKIP: #{reason}"
+    end
+  end
+
   # Configure ActiveJob with Shoryuken adapter
   def setup_active_job
     require 'active_job'
