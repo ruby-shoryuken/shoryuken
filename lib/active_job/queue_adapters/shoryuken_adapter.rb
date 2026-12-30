@@ -58,9 +58,10 @@ module ActiveJob
       # This method is required for ActiveJob Continuations support (Rails 8.1+). When true, it signals to jobs that they
       # should checkpoint their progress and gracefully interrupt execution to allow for resumption after restart.
       #
+      # @param _job [ActiveJob::Base, nil] the job at a checkpoint (passed since Rails 8.2)
       # @return [Boolean] true if Shoryuken is shutting down, false otherwise
       # @see https://github.com/rails/rails/pull/55127 Rails ActiveJob Continuations
-      def stopping?
+      def stopping?(_job = nil)
         launcher = Shoryuken::Runner.instance.launcher
         launcher&.stopping? || false
       end

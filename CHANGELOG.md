@@ -1,5 +1,8 @@
 ## [Unreleased]
 
+- Fix: `ActiveJob::Continuable` jobs work with Rails 8.2, which passes the job to the adapter's `stopping?`
+  - Every checkpoint raised `ArgumentError`, so jobs were enqueued again or failed
+
 - Breaking: a repeated `-q`/`--queues` appends to the queue list instead of replacing it
   - `shoryuken start -q a -q b` now also processes the queues of the earlier `-q`: they were dropped and their
     messages stayed in SQS
