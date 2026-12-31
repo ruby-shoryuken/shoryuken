@@ -17,8 +17,8 @@ end
 
 RSpec.describe Shoryuken::Middleware::Server::AutoExtendVisibility do
   let(:queue) { 'default' }
-  let(:visibility_timeout) { 3 }
-  let(:extend_upfront) { 1 }
+  let(:visibility_timeout) { 0.8 }
+  let(:extend_upfront) { 0.3 }
   let(:sqs_queue) { instance_double Shoryuken::Queue, visibility_timeout: visibility_timeout }
 
   def build_message
@@ -44,7 +44,7 @@ RSpec.describe Shoryuken::Middleware::Server::AutoExtendVisibility do
     allow(sqs_msg).to receive(:queue) { sqs_queue }
     expect(sqs_msg).to receive(:change_visibility).with(visibility_timeout: visibility_timeout)
 
-    Runner.new.run_and_sleep(TestWorker.new, queue, sqs_msg, visibility_timeout)
+    Runner.new.run_and_sleep(TestWorker.new, queue, sqs_msg, 0.7)
   end
 
   it 'does not extend message visibility if worker raises' do
@@ -62,7 +62,7 @@ RSpec.describe Shoryuken::Middleware::Server::AutoExtendVisibility do
     allow(sqs_msg).to receive(:queue) { sqs_queue }
     expect(sqs_msg).to_not receive(:change_visibility)
 
-    Runner.new.run_and_sleep(TestWorker.new, queue, sqs_msg, visibility_timeout)
+    Runner.new.run_and_sleep(TestWorker.new, queue, sqs_msg, 0.7)
   end
 
   context 'when batch worker with auto_visibility_timeout' do
@@ -125,7 +125,7 @@ RSpec.describe Shoryuken::Middleware::Server::AutoExtendVisibility do
   end
 
   context 'with a receive-time visibility_timeout' do
-    let(:receive_visibility_timeout) { 2 }
+    let(:receive_visibility_timeout) { 0.6 }
 
     before do
       TestWorker.get_shoryuken_options['auto_visibility_timeout'] = true
@@ -137,7 +137,7 @@ RSpec.describe Shoryuken::Middleware::Server::AutoExtendVisibility do
 
       expect(sqs_msg).to receive(:change_visibility).with(visibility_timeout: receive_visibility_timeout)
 
-      Runner.new.run_and_sleep(TestWorker.new, queue, sqs_msg, 1.5)
+      Runner.new.run_and_sleep(TestWorker.new, queue, sqs_msg, 0.5)
     end
 
     it 'extends by the visibility_timeout set for the group of the queue' do
@@ -147,7 +147,7 @@ RSpec.describe Shoryuken::Middleware::Server::AutoExtendVisibility do
 
       expect(sqs_msg).to receive(:change_visibility).with(visibility_timeout: receive_visibility_timeout)
 
-      Runner.new.run_and_sleep(TestWorker.new, queue, sqs_msg, 1.5)
+      Runner.new.run_and_sleep(TestWorker.new, queue, sqs_msg, 0.5)
     end
 
     it 'uses the queue visibility timeout when the receive options do not set one' do
@@ -155,7 +155,7 @@ RSpec.describe Shoryuken::Middleware::Server::AutoExtendVisibility do
 
       expect(sqs_msg).to receive(:change_visibility).with(visibility_timeout: visibility_timeout)
 
-      Runner.new.run_and_sleep(TestWorker.new, queue, sqs_msg, visibility_timeout)
+      Runner.new.run_and_sleep(TestWorker.new, queue, sqs_msg, 0.7)
     end
   end
 
@@ -174,7 +174,7 @@ RSpec.describe Shoryuken::Middleware::Server::AutoExtendVisibility do
         expect(msg).to include('AWS error')
       end
 
-      Runner.new.run_and_sleep(TestWorker.new, queue, sqs_msg, visibility_timeout)
+      Runner.new.run_and_sleep(TestWorker.new, queue, sqs_msg, 0.7)
     end
   end
 
@@ -193,7 +193,7 @@ RSpec.describe Shoryuken::Middleware::Server::AutoExtendVisibility do
         expect(msg).to include("by #{visibility_timeout}s")
       end
 
-      Runner.new.run_and_sleep(TestWorker.new, queue, sqs_msg, visibility_timeout)
+      Runner.new.run_and_sleep(TestWorker.new, queue, sqs_msg, 0.7)
     end
   end
 
@@ -229,6 +229,40 @@ RSpec.describe Shoryuken::Middleware::Server::AutoExtendVisibility do
       subject.call(TestWorker.new, queue, sqs_msg, sqs_msg.body) { ran = true }
 
       expect(ran).to be true
+    end
+  end
+
+  context 'when reading the visibility timeout fails' do
+    before do
+      TestWorker.get_shoryuken_options['auto_visibility_timeout'] = true
+      allow(sqs_msg).to receive(:queue) { sqs_queue }
+      allow(sqs_msg).to receive(:message_id).and_return('test-message-id')
+      allow(sqs_queue).to receive(:visibility_timeout)
+        .and_raise(Aws::SQS::Errors::ServiceError.new(nil, 'throttled'))
+    end
+
+    it 'warns and runs the worker without scheduling an extension' do
+      warnings = []
+      allow(Shoryuken.logger).to receive(:warn) { |&block| warnings << block.call }
+      expect(Shoryuken::Helpers::TimerTask).not_to receive(:new)
+      expect(sqs_msg).not_to receive(:change_visibility)
+
+      ran = false
+      subject.call(TestWorker.new, queue, sqs_msg, sqs_msg.body) { ran = true }
+
+      expect(ran).to be true
+      expect(warnings).to eq(
+        [
+          'Could not read the visibility timeout of default: throttled (Aws::SQS::Errors::ServiceError)',
+          'Not auto-extending visibility for default/test-message-id: could not read its visibility timeout'
+        ]
+      )
+    end
+
+    it 'still raises an error of the job itself' do
+      expect {
+        subject.call(TestWorker.new, queue, sqs_msg, sqs_msg.body) { raise 'Error' }
+      }.to raise_error(RuntimeError, 'Error')
     end
   end
 end

@@ -1,5 +1,62 @@
 ## [Unreleased]
 
+- Breaking: a repeated `-q`/`--queues` appends to the queue list instead of replacing it
+  - `shoryuken start -q a -q b` now also processes the queues of the earlier `-q`: they were dropped and their
+    messages stayed in SQS
+  - `shoryuken start -q a -q b` exits 1 when a queue of an earlier `-q` does not exist: the process booted and
+    processed only the queues of the last `-q`; with `-d` and `-r` (or `require` in the config file) the queues
+    load after the fork, so the command exits 0 and the error is only in the log file
+  - `shoryuken check -q a -q b` now validates the queues of every `-q`: a queue of an earlier `-q` that does not
+    exist or has no worker made `check` print `Configuration OK` and exit 0, now it reports the problem and
+    exits 1
+
+- Breaking: TSTP quiets `shoryuken start` instead of doing a graceful stop: it stops fetching and keeps the process and
+  its busy workers running until TERM, INT or USR1 does the full stop
+  - TSTP fires only the `quiet` event. `stop_callback` and the `shutdown` and `stopped` events, which ran on TSTP,
+    now run on the signal that follows; `quiet` does not fire again
+  - A TERM, INT or USR1 handled before the quiet has begun, for example one sent together with TSTP, stops the
+    process as it does without a TSTP; TERM and INT then fire no `quiet` event
+  - Busy workers run on without a limit; they were killed after `timeout`
+  - Messages returned by a receive in progress when TSTP arrives are made visible again at once; they were processed
+  - `Shoryuken.healthy?` stays `true` after TSTP; it was `false`
+  - The ActiveJob adapters' `stopping?` stays `false` after TSTP, so a continuable job runs on; it stopped at its next
+    checkpoint
+  - `Launcher#quiet` does the same in a process that runs its own launcher
+
+- Fix: a daemon (`-d`) no longer loses its signal pipe, which made it exit on TERM, INT or USR1 without a graceful
+  shutdown and without waiting for its busy workers
+  - It reopened every open file, also one that only borrows a descriptor (`autoclose: false`), such as the one the
+    `logger` gem leaves behind. Ruby then closed the descriptor, by then the signal pipe, on the next garbage collection
+  - It depends on when the garbage collection runs: seen with Ruby 4.1.0, and possible with every supported Ruby
+
+- Fix: `Queue` builds the right URL for a queue ARN in the China partition (`arn:aws-cn:sqs:...`) and the isolated AWS regions, instead of a host without the `.cn` suffix
+
+- Fix: a failed `GetQueueAttributes` request for the queue's visibility timeout no longer fails the job
+  - `Timing` no longer logs `failed in` for a job that finished and was deleted, and its SQS error no longer
+    reaches `Shoryuken.exception_handlers`: a warning is logged and the `exceeded the visibility timeout` check
+    is skipped
+  - A worker with `auto_visibility_timeout: true` now runs its job without visibility extension, with a warning,
+    instead of failing before `perform`; such a failure counted a receive and could move the message to the
+    dead-letter queue without the job ever running
+  - Only `Aws::SQS::Errors::ServiceError` and `Seahorse::Client::NetworkingError` are caught; any other error
+    from the lookup still fails the job
+
+- Fix: `Shoryuken::Queue#send_message` and `#send_messages` no longer change the options Hash or the batch entries
+  the caller passes in
+  - On a FIFO queue the generated `message_deduplication_id` was written into the caller's Hash, so reusing that Hash
+    with a new body kept the first message's dedup id and SQS silently dropped the next message
+  - A frozen options Hash no longer raises `FrozenError`
+  - Adds `Shoryuken::Queue#send_message_parameters`, which returns the parameters `#send_message` sends, so the
+    ActiveJob adapter keeps leaving them on the job
+
+- Fix: `Shoryuken::Logging.logger=` set after `Shoryuken.logger` was read now takes effect
+  - `shoryuken -v` reads `Shoryuken.logger` to set the log level before `-r` files load; a logger set in a `-r`
+    file was ignored and the server kept logging to stdout
+  - Both setters now apply in any order, the last one set wins
+  - `shoryuken -L` now always points the log at the file: 7.0 kept the old logger when `Shoryuken.logger` had been
+    read or set before the logfile was opened, so `-L` was ignored or lost to a logger set in a Rails
+    initializer; `-L` now applies as the last writer, as in 6.2.1
+
 - Breaking: `shoryuken check` and `shoryuken start` fail for a key of `Shoryuken.default_worker_options` that is not
   a String
   - Workers read these options with String keys, so `Shoryuken.default_worker_options = { auto_delete: true }` and
@@ -21,12 +78,6 @@
   - The `default` group added with `Shoryuken.add_group('default')` without its own `polling_strategy` uses the
     global one; `check` and `start` now fail with the `polling_strategy` key-path `[FAIL]` and exit 1, the same
     form as any other unknown strategy name
-
-- Docs: the wiki documents the `aws-sdk-core` retry mode change
-  - `aws-sdk-core` >= 3.267.0 defaults to `retry_mode: standard`; Shoryuken does not override it, so updating the
-    AWS gems changes how failed SQS calls are retried
-  - See [Retries of the AWS SDK](https://github.com/ruby-shoryuken/shoryuken/wiki/Configure-the-AWS-Client#retries-of-the-aws-sdk)
-    for what changes and how to set `retry_mode` or `max_attempts`
 
 - Fix: the `Timing` middleware warning `exceeded the visibility timeout by N ms` now compares the job time with the
   visibility timeout that applies to the message: the `visibility_timeout` from `sqs_client_receive_message_opts`
@@ -69,6 +120,11 @@
   - `-D N` as the first argument runs `start` with that delay; Thor took a leading `-D` for `help`
   - An argument after `--` is never an option value: Thor gave it to an option left without one (`start -q a -- b`
     processed the queues `a` and `b`, `start -L -- x` logged to `x`)
+  - A queue name after `--` that is `-` plus letters reaches the queue: Thor split it into switches when at least
+    one letter was a short option of the command, so the command failed (`sqs purge -- -queue`, because of `-e`) or
+    ran on another queue (`sqs dump -- -qd` emptied the queue `-q`). A name after `--` that is not `-` plus letters
+    but still reads as an option reaches the queue too: Thor gave a usage error for `sqs dump -- -n5` and
+    `sqs purge -- --endpoint`
 
 - Enhancement: `Shoryuken.configure` yields the options in every process, `shoryuken start` included: the block form
   next to `configure_server` and `configure_client` for settings that both the server and the processes that send
@@ -177,7 +233,7 @@
   instance (`worker.singleton_class.shoryuken_options_hash = ...`), as with Rails `class_attribute`
   - It returned the class options
 
-- Fix: A TERM or INT sent during the graceful stop of a TSTP or USR1 stops the process within `timeout`, plus,
+- Fix: A TERM or INT sent during the graceful stop of a USR1 stops the process within `timeout`, plus,
   when busy workers are killed, up to 1 s and the requests that make their messages visible again
   - It waited for the graceful stop to end first, which waits for an in-flight long poll (up to `wait_time_seconds`)
     outside `timeout`
@@ -190,7 +246,7 @@
   - The global name is checked only with top-level `queues`: only the default group uses it
   - `Shoryuken::Errors::InvalidPollingStrategyError` is now a subclass of `Shoryuken::Errors::InvalidConfigurationError`
 
-- Change: `shoryuken start` prints an invalid option (`Shoryuken::Errors::InvalidConfigurationError` or a subclass) to
+- Fix: `shoryuken start` prints an invalid option (`Shoryuken::Errors::InvalidConfigurationError` or a subclass) to
   stderr as `[FAIL] <message> (<error class>)`, one line per invalid option, and exits 1, without a backtrace
 
 - Breaking: ActiveJob `set(wait:)` and `set(wait_until:)` round a delay up to whole seconds, as a raw worker
@@ -204,7 +260,7 @@
   `Killing 2 busy workers after the 8s shutdown timeout`
   - It logged nothing: a killed job has a `started at` line but no `completed in` or `failed in` line
 
-- Fix: A shutdown that kills workers still busy after `timeout` (TERM, INT, USR1, TSTP or `Launcher#stop!`) makes
+- Fix: A shutdown that kills workers still busy after `timeout` (TERM, INT, USR1 or `Launcher#stop!`) makes
   their messages visible again at once
   - They stayed in flight until the queue's visibility timeout ran out
   - A worker that still runs after the kill (masked interrupts, a blocking call) keeps its message in flight, and the
@@ -248,11 +304,11 @@
     `Shoryuken::Errors::InvalidDelayError` and a delay on a FIFO queue raises
     `Shoryuken::Errors::FifoDelayNotSupportedError`, both before any job is sent
 
-- Change: `ShoryukenAdapter` and `ShoryukenConcurrentSendAdapter` inherit from
+- Fix: `ShoryukenAdapter` and `ShoryukenConcurrentSendAdapter` inherit from
   `ActiveJob::QueueAdapters::AbstractAdapter` also when Active Job is used without Rails
   - They inherited from `Object` there
 
-- Change: A raw worker `perform_at`/`perform_in` sends a time in the past or a negative interval with a delay of 0
+- Breaking: A raw worker `perform_at`/`perform_in` sends a time in the past or a negative interval with a delay of 0
   and raises `Shoryuken::Errors::FifoDelayNotSupportedError` for a delay on a FIFO queue, as the ActiveJob adapter does
   - Both cases raised `Aws::SQS::Errors::InvalidParameterValue` from SQS
   - The FIFO check runs before the send; code that rescues `Aws::SQS::Errors::InvalidParameterValue` for it must
@@ -356,8 +412,8 @@
   - Thor printed the error and exited with status 0, for `start`, `version` and the `sqs` subcommands, so scripts and
     process managers took a command that did nothing for a success
   - An unknown option now fails with `Unknown switches`; `sqs ls --bogus` took it as the queue name prefix
-  - An argument after `--` that starts with `-` fails with `Unknown switches` too, so `sqs purge -- -queue` no
-    longer reaches a queue whose name starts with `-`
+  - An argument after `--` that starts with `-` is taken as a positional argument, so `sqs purge -- -queue` purges
+    the queue `-queue`; Thor split it into single-letter switches and the command failed
 
 - Feature: `Shoryuken::Message#last_receive?` tells whether a message is on its last receive before the dead-letter queue
   - It compares the message's `ApproximateReceiveCount` with the queue's `RedrivePolicy` `maxReceiveCount`, read
@@ -372,10 +428,9 @@
   - The falsy result was not cached, so the parser ran three times per message (log context, server middleware and
     `perform`); a parser with side effects (metrics, decryption, a payload fetch) repeated them
 
-- Fix: TERM, INT or USR1 after a completed TSTP stop no longer fires the lifecycle events again
-  - The second signal ran the whole shutdown sequence again, so `shutdown` and `stopped` handlers (and the
+- Fix: `Launcher#stop` and `Launcher#stop!` do nothing once a stop has completed
+  - A second call ran the whole shutdown sequence again, so `shutdown` and `stopped` handlers (and the
     `stop_callback`) ran twice
-  - `Launcher#stop` and `Launcher#stop!` now do nothing once a stop has completed; the process still exits
 
 - Fix: Enqueueing the same ActiveJob job instance again sends its current arguments
   - The second `enqueue` (or `perform_all_later`) resent the previous send's body, delay and generated FIFO
@@ -702,6 +757,13 @@
   - `shoryuken/extensions/active_job_extensions` is now `active_job/extensions`
   - [#902](https://github.com/ruby-shoryuken/shoryuken/pull/902)
 
+- Breaking: `shoryuken start` with `-C` passes the `aws` section of that file to `Aws::SQS::Client.new` when `Shoryuken.sqs_client` is not set
+  - 6.x read the section but did not use it
+  - A key that is not an `Aws::SQS::Client` option stops the process at boot with `ArgumentError`
+  - A valid `region`, `endpoint`, or credentials key wins over the AWS SDK settings
+  - Remove the section or keep only valid client options before you upgrade
+  - [#915](https://github.com/ruby-shoryuken/shoryuken/pull/915)
+
 - Removed: `Shoryuken::Shutdown` class
   - This class was unused since the Celluloid removal in 2016
   - Originally used to raise on worker threads during hard shutdown
@@ -709,7 +771,7 @@
 
 - Fix: Raise ArgumentError when using delay with FIFO queues
   - FIFO queues do not support per-message DelaySeconds
-  - Previously caused confusing AWS errors with ActiveJob's `retry_on` (Rails 6.1+ defaults to `wait: 3.seconds`)
+  - Previously caused confusing AWS errors with ActiveJob's `retry_on` (Rails 5.1+ defaults to `wait: 3.seconds`)
   - Now raises clear ArgumentError with guidance to use `wait: 0`
   - Fixes #924
 

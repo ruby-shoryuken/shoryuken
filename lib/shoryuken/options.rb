@@ -58,8 +58,7 @@ module Shoryuken
 
     # @return [Hash] the default options for workers
     # @return [Aws::SQS::Client] the SQS client instance
-    # @return [Logger] the logger instance
-    attr_writer :default_worker_options, :sqs_client, :logger
+    attr_writer :default_worker_options, :sqs_client
 
     # @return [Hash] options passed to SQS receive_message calls
     attr_reader :sqs_client_receive_message_opts
@@ -91,7 +90,7 @@ module Shoryuken
     #
     # @param group [String] the name of the group
     # @param concurrency [Integer, nil] the number of concurrent workers for the group
-    # @param delay [Float, nil] the delay between polling cycles
+    # @param delay [Float, nil] the number of seconds to pause a queue after an empty receive
     # @param polling_strategy [Class, String, nil] the polling strategy class for the group
     # @return [Hash] the group configuration
     # @raise [Errors::InvalidPollingStrategyError] if polling_strategy is not a Class, String, or nil
@@ -260,9 +259,20 @@ module Shoryuken
 
     # Returns the logger instance
     #
+    # Reads {Shoryuken::Logging.logger} on every call: a logger set with {Shoryuken::Logging.logger=} after this
+    # was read takes effect too
+    #
     # @return [Logger] the logger
     def logger
-      @logger ||= Shoryuken::Logging.logger
+      Shoryuken::Logging.logger
+    end
+
+    # Sets the logger instance
+    #
+    # @param logger [Logger, nil] the logger to use, or nil for a null logger
+    # @return [Logger] the logger instance
+    def logger=(logger)
+      Shoryuken::Logging.logger = logger
     end
 
     # Returns the thread priority setting

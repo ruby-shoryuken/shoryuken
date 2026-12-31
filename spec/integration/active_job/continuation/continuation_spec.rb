@@ -6,7 +6,7 @@
 # USR1 and TERM make `stopping?` true, so the job stops at its next
 # checkpoint, enqueues itself again and its message is deleted. A second
 # `shoryuken start` runs the resume from the saved cursor and skips the first
-# step.
+# step. TSTP leaves `stopping?` false, so the job runs to its end.
 #
 # A resume that cannot be sent fails the job and keeps its message: on a FIFO
 # queue the default `resume_options` wait raises
@@ -132,6 +132,22 @@ load File.join(app_dir, 'config', 'initializers', 'continuation_jobs.rb')
     assert_includes(output, "step two from #{cursor}", "#{signal}: the job must resume at its cursor: #{output}")
     assert_equal(0, queue_size(queue), "#{signal}: the resumed job must be deleted: #{output}")
   end
+end
+
+# --- TSTP does not interrupt ---
+
+with_queue_and_dir do |queue, _dir|
+  ResumeNowJob.set(queue: queue).perform_later
+
+  tstp_sent = false
+  status, output = run_app(app_dir, queue, signal: 'TERM') do |log, pid|
+    tstp_sent ||= log.include?('step two at 2') && Process.kill('TSTP', pid)
+    log.include?('step three ran')
+  end
+
+  assert(status.success?, "TSTP: shoryuken must exit cleanly, got #{status.inspect}: #{output}")
+  assert_equal(1, output.scan('step two from').size, "TSTP: the job must not be interrupted: #{output}")
+  assert_equal(0, queue_size(queue), "TSTP: the finished job must be deleted and not enqueued again: #{output}")
 end
 
 # --- FIFO queue with the default resume wait ---

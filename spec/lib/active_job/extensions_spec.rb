@@ -64,13 +64,6 @@ if defined?(ActiveSupport)
           job_class.new('arg1', 'arg2')
         end
 
-        it 'handles ruby2_keywords compatibility' do
-          # Test that ruby2_keywords is called if available
-          if respond_to?(:ruby2_keywords, true)
-            expect(job_class.method(:new)).to respond_to(:ruby2_keywords) if RUBY_VERSION >= '2.7'
-          end
-        end
-
         # Regression test for https://github.com/ruby-shoryuken/shoryuken/issues/961
         # ActiveJob with keyword arguments was broken in Shoryuken 7.0 because
         # the SQSSendMessageParametersSupport module's initialize method did not

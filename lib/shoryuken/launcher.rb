@@ -14,6 +14,7 @@ module Shoryuken
     # Initializes a new Launcher with managers for each processing group
     def initialize
       @managers = create_managers
+      @quiet = false
       @stopping = false
       @stopped = false
       @stop_lock = ::Mutex.new
@@ -22,7 +23,7 @@ module Shoryuken
     # Indicates whether the launcher is in the process of stopping.
     #
     # This flag is set to true when either {#stop} or {#stop!} is called, and is used by ActiveJob adapters to signal jobs
-    # that they should checkpoint and prepare for graceful shutdown.
+    # that they should checkpoint and prepare for graceful shutdown. {#quiet} does not set it.
     #
     # @return [Boolean] true if stopping, false otherwise
     def stopping?
@@ -37,6 +38,22 @@ module Shoryuken
 
       start_callback
       start_managers
+    end
+
+    # Stops fetching and starting new messages. In-flight workers run on without a time limit and the executor stays up,
+    # until {#stop} or {#stop!} does the full stop. Does nothing when already quiet or once a stop has started.
+    #
+    # @return [void]
+    def quiet
+      @stop_lock.synchronize do
+        next if @quiet || @stopping
+
+        @quiet = true
+        # Before the event, so a slow handler does not prolong the fetching
+        @managers.each(&:quiet)
+
+        fire_event(:quiet, true)
+      end
     end
 
     # Forces an immediate stop of all processing. Does nothing once a stop has completed. Takes over a graceful stop
@@ -58,7 +75,8 @@ module Shoryuken
       finish_stop
     end
 
-    # Gracefully stops all processing, waiting for in-flight messages. Does nothing once a stop has started.
+    # Gracefully stops all processing, waiting for in-flight messages. Does nothing once a stop has started. Fires the
+    # quiet event unless {#quiet} already did.
     #
     # @return [void]
     def stop
@@ -66,7 +84,7 @@ module Shoryuken
         next if @stopping
 
         @stopping = true
-        fire_event(:quiet, true)
+        fire_event(:quiet, true) unless @quiet
 
         initiate_stop
 

@@ -25,8 +25,21 @@ RSpec.describe Shoryuken::Runner do
     end
 
     it 'daemonizes with --daemon --logfile' do
-      expect(Process).to receive(:daemon)
+      expect(Process).to receive(:daemon).with(true, true)
       cli.run(daemon: true, logfile: '/dev/null')
+    end
+
+    it 'does not reopen a file that borrows the descriptor of another object' do
+      allow(Process).to receive(:daemon)
+      reader, writer = IO.pipe
+      # The logger gem leaves such an object behind when it loads
+      borrower = File.new(reader.fileno, autoclose: false, path: '')
+
+      expect(borrower).not_to receive(:reopen)
+
+      cli.run(daemon: true, logfile: '/dev/null')
+    ensure
+      [reader, writer].each { |io| io&.close }
     end
 
     it 'does NOT daemonize with --logfile' do
@@ -159,30 +172,9 @@ RSpec.describe Shoryuken::Runner do
       end
     end
 
-    context 'when USR1 arrives after the graceful stop of a TSTP has ended' do
+    context 'when the graceful stop of a USR1 raises' do
       before do
-        allow(launcher).to receive(:start) { Process.kill('TSTP', Process.pid) }
-        allow(launcher).to receive(:stop) do
-          graceful = Thread.current
-          Thread.new do
-            graceful.join
-            Process.kill('USR1', Process.pid)
-          end
-        end
-        allow(launcher).to receive(:failed?).and_return(false)
-        allow(cli).to receive(:exit).and_raise(SystemExit)
-      end
-
-      it 'exits with status 0' do
-        Timeout.timeout(5) { expect { cli.run({}) }.to raise_error(SystemExit) }
-        expect(launcher).to have_received(:stop).once
-        expect(cli).to have_received(:exit).with(0)
-      end
-    end
-
-    context 'when the graceful stop of a TSTP raises' do
-      before do
-        allow(launcher).to receive(:start) { Process.kill('TSTP', Process.pid) }
+        allow(launcher).to receive(:start) { Process.kill('USR1', Process.pid) }
         allow(launcher).to receive(:stop).and_raise('stop failure')
       end
 
@@ -191,12 +183,50 @@ RSpec.describe Shoryuken::Runner do
       end
     end
 
-    context 'when TERM arrives during the graceful stop of a TSTP' do
+    context 'when TSTP arrives' do
+      before do
+        allow(launcher).to receive(:start) { Process.kill('TSTP', Process.pid) }
+        allow(launcher).to receive(:stop)
+        allow(launcher).to receive(:failed?).and_return(false)
+        allow(cli).to receive(:exit).and_raise(SystemExit)
+      end
+
+      it 'quiets the launcher and runs on until the next signal' do
+        allow(launcher).to receive(:quiet) do
+          expect(launcher).not_to have_received(:stop)
+          Process.kill('USR1', Process.pid)
+        end
+
+        Timeout.timeout(5) { expect { cli.run({}) }.to raise_error(SystemExit) }
+
+        expect(launcher).to have_received(:quiet).once
+        expect(launcher).to have_received(:stop).once
+        expect(cli).to have_received(:exit).with(0).once
+      end
+
+      it 'handles a TERM that arrives while the launcher still quiets' do
+        release = Queue.new
+        quieting = nil
+        allow(launcher).to receive(:quiet) do
+          quieting = Thread.current
+          Process.kill('TERM', Process.pid)
+          release.pop
+        end
+
+        Timeout.timeout(5) { expect { cli.run({}) }.to raise_error(SystemExit) }
+        expect(launcher).to have_received(:stop!)
+      ensure
+        release.close
+        quieting&.join
+      end
+    end
+
+    context 'when TERM arrives during the graceful stop of a USR1' do
       let(:release) { Queue.new }
       let(:stop_threads) { [] }
 
       before do
-        allow(launcher).to receive(:start) { Process.kill('TSTP', Process.pid) }
+        allow(launcher).to receive(:start) { Process.kill('USR1', Process.pid) }
         allow(launcher).to receive(:stop) do
           stop_threads << Thread.current
           Process.kill('TERM', Process.pid)
@@ -215,14 +245,6 @@ RSpec.describe Shoryuken::Runner do
         expect(launcher).to have_received(:stop!)
         expect(cli).to have_received(:exit).with(0)
       end
-    end
-  end
-
-  describe '#daemonize' do
-    it 'calls Process.daemon' do
-      args = { daemon: true, logfile: '/dev/null' }
-      expect(Process).to receive(:daemon).with(true, true)
-      cli.send(:daemonize, args)
     end
   end
 end

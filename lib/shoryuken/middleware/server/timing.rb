@@ -47,7 +47,10 @@ module Shoryuken
           # whole job, so its visibility timeout is never exceeded and the comparison does not apply to it
           return if worker.class.auto_visibility_timeout? && !sqs_msg.is_a?(Array)
 
-          if (total_time / 1000.0) > (timeout = message_visibility_timeout(queue))
+          timeout = message_visibility_timeout(queue)
+          return unless timeout
+
+          if (total_time / 1000.0) > timeout
             logger.warn { "exceeded the visibility timeout by #{total_time - (timeout * 1000)} ms" }
           end
         end

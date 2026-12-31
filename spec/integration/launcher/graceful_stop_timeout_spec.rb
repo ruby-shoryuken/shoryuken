@@ -3,7 +3,7 @@
 # This spec tests that a graceful stop is bounded by the configured timeout and
 # does not block forever on a worker that refuses to finish.
 #
-# Launcher#stop (the soft shutdown behind USR1/TSTP) waits for in-flight workers
+# Launcher#stop (the soft shutdown behind USR1) waits for in-flight workers
 # to finish so their messages are not redelivered. It used to call
 # executor.wait_for_termination with no argument - an unbounded wait - so a
 # single hung worker would block the shutdown forever (and, because the signal
@@ -64,7 +64,7 @@ rescue Timeout::Error
     IntegrationsHelper::TestFailure,
     'Launcher#stop blocked past the configured timeout on a hung worker: ' \
     'a graceful stop must bound executor.wait_for_termination and kill the ' \
-    'executor when exceeded (an unbounded wait hangs USR1/TSTP shutdown forever)'
+    'executor when exceeded (an unbounded wait hangs the USR1 shutdown forever)'
   )
 end
 elapsed = Time.now - started_at

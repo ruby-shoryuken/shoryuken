@@ -116,4 +116,50 @@ RSpec.describe Shoryuken::Middleware::Server::Timing do
       }.to raise_error(RuntimeError, 'Error')
     end
   end
+
+  context 'when reading the visibility timeout fails' do
+    before do
+      # a job long enough that the exceeded warning would be reached with a read timeout
+      allow(subject).to receive(:elapsed).and_return(120_000)
+    end
+
+    it 'completes the job and warns about the lookup' do
+      allow(sqs_queue).to receive(:visibility_timeout)
+        .and_raise(Aws::SQS::Errors::ServiceError.new(nil, 'throttled'))
+
+      infos = []
+      warnings = []
+      allow(Shoryuken.logger).to receive(:info) { |&block| infos << block.call }
+      allow(Shoryuken.logger).to receive(:warn) { |&block| warnings << block.call }
+
+      subject.call(TestWorker.new, queue, sqs_msg, sqs_msg.body) {}
+
+      expect(infos).to include(a_string_matching(/completed in/))
+      expect(infos).not_to include(a_string_matching(/failed in/))
+      expect(warnings).to eq(
+        ['Could not read the visibility timeout of default: throttled (Aws::SQS::Errors::ServiceError)']
+      )
+    end
+
+    it 'completes the job for a network error' do
+      allow(sqs_queue).to receive(:visibility_timeout)
+        .and_raise(Seahorse::Client::NetworkingError.new(StandardError.new('connection reset')))
+
+      infos = []
+      allow(Shoryuken.logger).to receive(:info) { |&block| infos << block.call }
+
+      subject.call(TestWorker.new, queue, sqs_msg, sqs_msg.body) {}
+
+      expect(infos).to include(a_string_matching(/completed in/))
+      expect(infos).not_to include(a_string_matching(/failed in/))
+    end
+
+    it 'fails the job for another error' do
+      allow(sqs_queue).to receive(:visibility_timeout).and_raise(RuntimeError, 'boom')
+
+      expect {
+        subject.call(TestWorker.new, queue, sqs_msg, sqs_msg.body) {}
+      }.to raise_error(RuntimeError, 'boom')
+    end
+  end
 end
