@@ -23,6 +23,12 @@
     checkpoint
   - `Launcher#quiet` does the same in a process that runs its own launcher
 
+- Fix: a daemon (`-d`) no longer loses its signal pipe, which made it exit on TERM, INT or USR1 without a graceful
+  shutdown and without waiting for its busy workers
+  - It reopened every open file, also one that only borrows a descriptor (`autoclose: false`), such as the one the
+    `logger` gem leaves behind. Ruby then closed the descriptor, by then the signal pipe, on the next garbage collection
+  - It depends on when the garbage collection runs: seen with Ruby 4.1.0, and possible with every supported Ruby
+
 - Fix: `Queue` builds the right URL for a queue ARN in the China partition (`arn:aws-cn:sqs:...`) and the isolated AWS regions, instead of a host without the `.cn` suffix
 
 - Fix: a failed `GetQueueAttributes` request for the queue's visibility timeout no longer fails the job
