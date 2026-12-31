@@ -64,7 +64,7 @@ module Shoryuken
 
           logger.warn do
             "Non-retryable exception #{e.class} occurred for message(s) #{messages.map(&:message_id).join(', ')}. " \
-            "Deleting message(s) immediately. Error: #{e.message}"
+            "Deleting message(s) immediately. Error: #{Shoryuken::Logging.sanitize_log_text(e.message)}"
           end
 
           logger.debug { e.backtrace.join("\n") } if e.backtrace

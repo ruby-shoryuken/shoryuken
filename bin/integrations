@@ -9,7 +9,7 @@
 #   bin/integrations rails/rails_80     # Run Rails 8.0 tests
 #   bin/integrations batch retry        # Run tests matching 'batch' OR 'retry'
 #   bin/integrations -v fifo            # Run with verbose output
-#   bin/integrations -j 1               # Run one spec at a time (default: one per CPU)
+#   bin/integrations -j 1               # Run one spec at a time (default: two per CPU)
 #   bin/integrations -j4 fifo           # Run 4 specs at a time
 
 require 'English'
@@ -58,7 +58,8 @@ class IntegrationRunner
 
   def parse_jobs(args)
     index = args.index { |arg| arg.match?(JOBS_OPTION) }
-    return Etc.nprocessors unless index
+    # Scenarios mostly wait on polls and sleeps, so two workers per CPU keep the cores busy
+    return Etc.nprocessors * 2 unless index
 
     value = args.delete_at(index)[JOBS_OPTION, 1] || args.delete_at(index)
     abort('-j needs a positive number of parallel specs') unless value&.match?(/\A[1-9]\d*\z/)
