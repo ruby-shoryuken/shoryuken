@@ -27,6 +27,10 @@
     checkpoint
   - `Launcher#quiet` does the same in a process that runs its own launcher
 
+- Breaking: `Shoryuken.enable_reloading` was replaced with the `Shoryuken.enable_reloading?` reader
+  - `Shoryuken.enable_reloading` raises `NoMethodError`; read the setting with `Shoryuken.enable_reloading?`
+  - `Shoryuken.enable_reloading = true` still enables code reloading
+
 - Fix: a daemon (`-d`) no longer loses its signal pipe, which made it exit on TERM, INT or USR1 without a graceful
   shutdown and without waiting for its busy workers
   - It reopened every open file, also one that only borrows a descriptor (`autoclose: false`), such as the one the

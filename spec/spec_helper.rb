@@ -138,6 +138,7 @@ RSpec.configure do |config|
     Shoryuken.sqs_client_receive_message_opts.clear
 
     Shoryuken.cache_visibility_timeout = false
+    Shoryuken.enable_reloading = false
 
     allow(Shoryuken).to receive(:active_job?).and_return(false)
   end

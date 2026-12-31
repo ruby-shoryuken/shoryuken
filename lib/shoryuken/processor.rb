@@ -46,7 +46,7 @@ module Shoryuken
         end
       end
 
-      if Shoryuken.enable_reloading
+      if Shoryuken.enable_reloading?
         Shoryuken.reloader.call do
           worker_perform.call
         end
