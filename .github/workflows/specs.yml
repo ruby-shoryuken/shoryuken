@@ -105,6 +105,18 @@ jobs:
           ruby-version: ${{ matrix.ruby }}
           bundler-cache: true
 
+      # The scenarios with their own Gemfile install into their own vendor/bundle. Native gems are
+      # tied to the Ruby and the OS, so both are in the key.
+      - name: Get the Ruby and OS for the scenario bundles cache
+        id: scenarios
+        run: echo "env=$ImageOS-$(ruby -e 'print "#{RUBY_VERSION}-#{RUBY_REVISION[0, 10]}"')" >> "$GITHUB_OUTPUT"
+
+      - name: Cache scenario bundles
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: spec/integration/**/vendor/bundle
+          key: scenarios-${{ runner.arch }}-${{ steps.scenarios.outputs.env }}-${{ hashFiles('spec/integration/**/Gemfile', 'shoryuken.gemspec') }}
+
       - name: Run integration specs
         timeout-minutes: 20
         run: bundle exec rake spec:integration
