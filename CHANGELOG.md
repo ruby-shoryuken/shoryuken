@@ -115,7 +115,7 @@
   - Commands and their prefixes, option names, short aliases and clusters, defaults, value parsing, error messages
     (with `Did you mean?`) and exit statuses stay the same, except for these differences:
   - Help (`help`, `-h`, `--help`) lists the options with `--[no-]flag` and without Thor's brackets
-  - `-h` and `--help` after a command print its help: `shoryuken start -h` was rejected as an unknown switch
+  - `-h` and `--help` after a command print its help: `shoryuken start -h` failed with `was called with arguments ["-h"]`
   - The `tree` command that Thor added is gone
   - `-D N` as the first argument runs `start` with that delay; Thor took a leading `-D` for `help`
   - An argument after `--` is never an option value: Thor gave it to an option left without one (`start -q a -- b`
@@ -159,6 +159,11 @@
 - Enhancement: `shoryuken start -R` and `shoryuken check -R` log a warning when the total concurrency of all
   groups is larger than the ActiveRecord connection pool, naming both numbers and `max_connections` (`pool` before
   Rails 8.1)
+  - A new Rails 8.1 app has a pool of 5 and Shoryuken a default concurrency of 25: jobs that waited longer than the
+    checkout timeout (5 s by default) for a free connection failed with `ActiveRecord::ConnectionTimeoutError`, and
+    nothing said why at boot
+  - The check reads the pool size without connecting and loads `ActiveRecord::Base` for it. It is skipped when the
+    pool cannot be read, for example without `config/database.yml`
 
 - Fix: requiring `shoryuken` no longer loads `ActiveJob::Base`, so `config.active_job` settings made in
   `config/initializers` (such as `queue_adapter` and `queue_name_prefix`) take effect, in the app and in
@@ -171,14 +176,6 @@
   and re-raises the job error
   - Before, the remaining handlers were skipped and the job error was replaced by the handler's error
   - Only a `StandardError` from a handler is rescued; others (`Interrupt`, `SystemExit`) still propagate
-
-- Enhancement: `shoryuken start -R` logs a warning when the total concurrency of all groups is larger than the
-  ActiveRecord connection pool, naming both numbers and `max_connections` (`pool` before Rails 8.1)
-  - A new Rails 8.1 app has a pool of 5 and Shoryuken a default concurrency of 25: jobs that waited longer than the
-    checkout timeout (5 s by default) for a free connection failed with `ActiveRecord::ConnectionTimeoutError`, and
-    nothing said why at boot
-  - The check reads the pool size without connecting and loads `ActiveRecord::Base` for it. It is skipped when the
-    pool cannot be read, for example without `config/database.yml`
 
 - Fix: `shoryuken start` traps INT, TERM, USR1, TSTP and TTIN again after it loads the application (Rails or the `-r`
   files), and logs a warning that names where a replaced handler was defined
@@ -567,7 +564,7 @@
     processed only part of the queue. They now long-poll and stop only after several empty batches in a row
   - Messages received again after the visibility timeout expires are no longer dumped, moved or counted twice
   - Messages are still deleted only after the dump/mv, so a failed run deletes nothing and a queue larger than
-    the SQS in-flight limit (~120k standard / ~20k FIFO) drains over several runs - no message is lost
+    the SQS in-flight limit (~120k messages, standard and FIFO) drains over several runs - no message is lost
 
 - Fix: Graceful stop no longer deadlocks when a manager's dispatch loop never started (mensfeld)
   - `Launcher#stop` deadlocked when the stop arrived before the dispatch loop started, or when an embedded

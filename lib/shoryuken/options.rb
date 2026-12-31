@@ -384,10 +384,10 @@ module Shoryuken
 
     # Registers a block to run at a point in the Shoryuken lifecycle.
     #
-    # @param event [Symbol] the lifecycle event (:startup, :quiet, :shutdown, or :stopped)
+    # @param event [Symbol] the lifecycle event (:startup, :dispatch, :utilization_update, :quiet, :shutdown, or :stopped)
     # @param block [Proc] the block to execute for the event
     # @return [void]
-    # @raise [ArgumentError] if event is not a Symbol or not a valid event name
+    # @raise [Errors::InvalidEventError] if event is not a Symbol or not a valid event name
     # @yield the block to execute for the event
     # @example
     #   Shoryuken.configure_server do |config|
