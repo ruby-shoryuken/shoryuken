@@ -142,7 +142,9 @@ module Shoryuken
 
       files_to_reopen = []
       ObjectSpace.each_object(File) do |file|
-        files_to_reopen << file unless file.closed?
+        # A file with autoclose off borrows a descriptor that another object owns. #reopen turns autoclose on, and the
+        # garbage collector would then close the owner's descriptor.
+        files_to_reopen << file if !file.closed? && file.autoclose?
       end
 
       Process.daemon(true, true)
