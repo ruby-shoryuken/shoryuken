@@ -31,6 +31,13 @@
   - `Shoryuken.enable_reloading` raises `NoMethodError`; read the setting with `Shoryuken.enable_reloading?`
   - `Shoryuken.enable_reloading = true` still enables code reloading
 
+- Fix: `shoryuken start` reports a configured queue that does not exist as one
+  `[FAIL] The specified queue(s) ... do not exist.` line on stderr and exits with status 1, without a backtrace
+  - `shoryuken start -d` without `-r` printed one `[FAIL]` line per line of the raised error, each ending with its
+    class name
+  - `shoryuken start -d` with `-r` is unchanged: the error still goes only to the log file with its backtrace and
+    the launching process exits 0
+
 - Fix: a daemon (`-d`) no longer loses its signal pipe, which made it exit on TERM, INT or USR1 without a graceful
   shutdown and without waiting for its busy workers
   - It reopened every open file, also one that only borrows a descriptor (`autoclose: false`), such as the one the
