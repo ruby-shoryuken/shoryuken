@@ -1,5 +1,11 @@
 ## [Unreleased]
 
+- Fix: the `:utilization_update` payload carries a `sequence_number` that orders its busy count against the
+  group's other events
+  - Two workers of one group that finish together could deliver their events in the wrong order, so a listener
+    kept an old busy count and the group looked busy while it was idle; a listener can now keep the event with
+    the highest `sequence_number` it sees for a group and drop the ones with a lower number
+
 - Fix: log lines escape control characters from messages and cut long message text to 200 characters
   - A job class name or an exception message with newlines no longer writes extra log lines: the control
     characters are written escaped (`\n`, `\e`, `\u0085`)
