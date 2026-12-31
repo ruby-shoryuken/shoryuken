@@ -58,6 +58,12 @@ RSpec.describe Shoryuken::Options do
     end
   end
 
+  describe '#options' do
+    it 'defaults the shutdown timeout to 25 seconds' do
+      expect(described_class.new.options[:timeout]).to eq(25)
+    end
+  end
+
   describe '.add_group adds queues and optional delay' do
     before do
       Shoryuken.groups.clear
