@@ -162,7 +162,10 @@ module Shoryuken
               declared.each { |attr_name, value| klass.public_send(:"#{attr_name}=", value) }
             rescue => e
               # Log but don't fail if attributes can't be restored
-              Shoryuken.logger.warn("Failed to restore CurrentAttributes #{klass_name}: #{e.message}")
+              Shoryuken.logger.warn(
+                "Failed to restore CurrentAttributes #{Shoryuken::Logging.sanitize_log_text(klass_name)}: " \
+                "#{Shoryuken::Logging.sanitize_log_text(e.message)}"
+              )
             end
           end
 

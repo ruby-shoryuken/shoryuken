@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'shoryuken/active_job/job_wrapper'
+
 RSpec.describe Shoryuken::Processor do
   let(:manager)   { double Shoryuken::Manager }
   let(:sqs_queue) { double Shoryuken::Queue, visibility_timeout: 30 }
@@ -30,6 +32,18 @@ RSpec.describe Shoryuken::Processor do
 
       allow_any_instance_of(TestWorker).to receive(:perform)
       allow(sqs_msg).to receive(:body)
+
+      subject.process
+    end
+
+    it 'escapes control characters from the job class in the log context' do
+      allow(sqs_msg).to receive(:body).and_return({ 'job_class' => "TextJob\nsecond\e" }.to_json)
+      allow(Shoryuken.worker_registry).to receive(:fetch_worker)
+        .and_return(Shoryuken::ActiveJob::JobWrapper.new)
+
+      expect(Shoryuken::Logging).to receive(:with_context).with(
+        "ActiveJob/TextJob\\nsecond\\e/#{queue}/#{sqs_msg.message_id}"
+      )
 
       subject.process
     end
@@ -185,6 +199,18 @@ RSpec.describe Shoryuken::Processor do
 
         expect { subject.process }.to raise_error(RuntimeError, 'job failed')
         expect(messages).to eq(["Exception handler #{failing_handler.inspect} failed: ArgumentError: notifier down"])
+      end
+
+      it 'escapes newlines in a failed handler message into one line' do
+        escaping_handler = ->(_error, _queue, _sqs_msg) { raise ArgumentError, "notify failed\nsecond" }
+        Shoryuken.exception_handlers = [escaping_handler]
+        messages = []
+        allow(Shoryuken.logger).to receive(:error) { |&block| messages << block.call }
+
+        expect { subject.process }.to raise_error(RuntimeError, 'job failed')
+        expect(messages).to eq(
+          ["Exception handler #{escaping_handler.inspect} failed: ArgumentError: notify failed\\nsecond"]
+        )
       end
 
       it 'logs a handler object by its class name, not its state' do
