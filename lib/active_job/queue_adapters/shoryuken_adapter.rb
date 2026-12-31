@@ -80,7 +80,7 @@ module ActiveJob
         job.sqs_send_message_parameters.merge! options
 
         queue = Shoryuken::Client.queues(job.queue_name)
-        send_message_params = message queue, job
+        send_message_params = queue.send_message_parameters(message(queue, job))
         job.sqs_send_message_parameters = send_message_params
         queue.send_message send_message_params
       end

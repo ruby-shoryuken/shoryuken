@@ -15,7 +15,8 @@
   - `shoryuken start -q a -q b` now also processes the queues of the earlier `-q`: they were dropped and their
     messages stayed in SQS
   - `shoryuken start -q a -q b` exits 1 when a queue of an earlier `-q` does not exist: the process booted and
-    processed only the queues of the last `-q`
+    processed only the queues of the last `-q`; with `-d` and `-r` (or `require` in the config file) the queues
+    load after the fork, so the command exits 0 and the error is only in the log file
   - `shoryuken check -q a -q b` now validates the queues of every `-q`: a queue of an earlier `-q` that does not
     exist or has no worker made `check` print `Configuration OK` and exit 0, now it reports the problem and
     exits 1
@@ -33,6 +34,12 @@
     checkpoint
   - `Launcher#quiet` does the same in a process that runs its own launcher
 
+- Fix: a daemon (`-d`) no longer loses its signal pipe, which made it exit on TERM, INT or USR1 without a graceful
+  shutdown and without waiting for its busy workers
+  - It reopened every open file, also one that only borrows a descriptor (`autoclose: false`), such as the one the
+    `logger` gem leaves behind. Ruby then closed the descriptor, by then the signal pipe, on the next garbage collection
+  - It depends on when the garbage collection runs: seen with Ruby 4.1.0, and possible with every supported Ruby
+
 - Fix: `Queue` builds the right URL for a queue ARN in the China partition (`arn:aws-cn:sqs:...`) and the isolated AWS regions, instead of a host without the `.cn` suffix
 
 - Fix: a failed `GetQueueAttributes` request for the queue's visibility timeout no longer fails the job
@@ -44,6 +51,14 @@
     dead-letter queue without the job ever running
   - Only `Aws::SQS::Errors::ServiceError` and `Seahorse::Client::NetworkingError` are caught; any other error
     from the lookup still fails the job
+
+- Fix: `Shoryuken::Queue#send_message` and `#send_messages` no longer change the options Hash or the batch entries
+  the caller passes in
+  - On a FIFO queue the generated `message_deduplication_id` was written into the caller's Hash, so reusing that Hash
+    with a new body kept the first message's dedup id and SQS silently dropped the next message
+  - A frozen options Hash no longer raises `FrozenError`
+  - Adds `Shoryuken::Queue#send_message_parameters`, which returns the parameters `#send_message` sends, so the
+    ActiveJob adapter keeps leaving them on the job
 
 - Fix: `Shoryuken::Logging.logger=` set after `Shoryuken.logger` was read now takes effect
   - `shoryuken -v` reads `Shoryuken.logger` to set the log level before `-r` files load; a logger set in a `-r`
@@ -118,7 +133,9 @@
     processed the queues `a` and `b`, `start -L -- x` logged to `x`)
   - A queue name after `--` that is `-` plus letters reaches the queue: Thor split it into switches when at least
     one letter was a short option of the command, so the command failed (`sqs purge -- -queue`, because of `-e`) or
-    ran on another queue (`sqs dump -- -qd` emptied the queue `-q`)
+    ran on another queue (`sqs dump -- -qd` emptied the queue `-q`). A name after `--` that is not `-` plus letters
+    but still reads as an option reaches the queue too: Thor gave a usage error for `sqs dump -- -n5` and
+    `sqs purge -- --endpoint`
 
 - Enhancement: `Shoryuken.configure` yields the options in every process, `shoryuken start` included: the block form
   next to `configure_server` and `configure_client` for settings that both the server and the processes that send
@@ -760,7 +777,7 @@
 
 - Fix: Raise ArgumentError when using delay with FIFO queues
   - FIFO queues do not support per-message DelaySeconds
-  - Previously caused confusing AWS errors with ActiveJob's `retry_on` (Rails 6.1+ defaults to `wait: 3.seconds`)
+  - Previously caused confusing AWS errors with ActiveJob's `retry_on` (Rails 5.1+ defaults to `wait: 3.seconds`)
   - Now raises clear ArgumentError with guidance to use `wait: 0`
   - Fixes #924
 
