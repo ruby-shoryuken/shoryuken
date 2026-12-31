@@ -340,7 +340,8 @@ RSpec.describe Shoryuken::Logging do
 
     it 'replaces invalid bytes left by the conversion' do
       cesu8 = "\xEF\xDF\xBD".dup.force_encoding(Encoding::CESU_8)
-      expect(described_class.sanitize_log_text(cesu8)).to eq('??')
+      # Before 4.1 Ruby drops a byte here and leaves an invalid one; from 4.1 on the rest is a valid character
+      expect(described_class.sanitize_log_text(cesu8)).to eq('??').or eq("?\u07FD")
     end
 
     it 'replaces undecodable bytes when the encoding has no converter' do
