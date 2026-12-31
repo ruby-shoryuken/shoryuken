@@ -29,6 +29,19 @@ RSpec.describe Shoryuken::Runner do
       cli.run(daemon: true, logfile: '/dev/null')
     end
 
+    it 'does not reopen a file that borrows the descriptor of another object' do
+      allow(Process).to receive(:daemon)
+      reader, writer = IO.pipe
+      # The logger gem leaves such an object behind when it loads
+      borrower = File.new(reader.fileno, autoclose: false, path: '')
+
+      expect(borrower).not_to receive(:reopen)
+
+      cli.run(daemon: true, logfile: '/dev/null')
+    ensure
+      [reader, writer].each { |io| io&.close }
+    end
+
     it 'does NOT daemonize with --logfile' do
       expect(Process).to_not receive(:daemon)
       cli.run(logfile: '/dev/null')
