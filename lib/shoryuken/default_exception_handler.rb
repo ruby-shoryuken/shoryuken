@@ -13,7 +13,7 @@ module Shoryuken
     # @param _sqs_msg [Shoryuken::Message] the message being processed (unused)
     # @return [void]
     def self.call(exception, _queue, _sqs_msg)
-      logger.error { "Processor failed: #{exception.message}" }
+      logger.error { "Processor failed: #{Shoryuken::Logging.sanitize_log_text(exception.message)}" }
       logger.error { exception.backtrace.join("\n") } if exception.backtrace
     end
   end
