@@ -40,8 +40,10 @@ module Shoryuken
         return logger.error { "No worker found for #{queue}" } unless worker
 
         Shoryuken::Logging.with_context("#{worker_name(worker.class, sqs_msg, body)}/#{queue}/#{sqs_msg.message_id}") do
-          worker.class.server_middleware.invoke(worker, queue, sqs_msg, body) do
-            worker.perform(sqs_msg, body)
+          Shoryuken.monitor.instrument('message.processed', message_payload) do
+            worker.class.server_middleware.invoke(worker, queue, sqs_msg, body) do
+              worker.perform(sqs_msg, body)
+            end
           end
         end
       end
@@ -54,6 +56,8 @@ module Shoryuken
         worker_perform.call
       end
     rescue Exception => e
+      # Note: message.processed event is already published by instrument() with
+      # :exception and :exception_object in the payload (ActiveSupport-compatible)
       Array(Shoryuken.exception_handlers).each { |handler| call_exception_handler(handler, e) }
 
       raise
@@ -62,6 +66,17 @@ module Shoryuken
     end
 
     private
+
+    # Returns payload hash for instrumentation events
+    #
+    # @return [Hash] the payload for instrumentation
+    def message_payload
+      {
+        queue: queue,
+        message_id: sqs_msg.is_a?(Array) ? sqs_msg.map(&:message_id) : sqs_msg.message_id,
+        worker: worker&.class&.name
+      }
+    end
 
     # Calls an exception handler and logs its own failure, so the remaining handlers still run and the job error is
     # re-raised
