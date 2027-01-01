@@ -28,6 +28,9 @@ CONCURRENCY = 25
 # GC marks the machine stacks conservatively, so a stale stack slot can keep
 # an object of the run alive; a leak keeps one per message
 STALE_REFERENCES = 5
+# DataCollector locks only the hash lookup, not Array#<<: on JRuby the workers
+# append in parallel and can lose an entry, hanging the poll on the count
+RESULTS_LOCK = Mutex.new
 
 def median(values)
   values.sort[values.size / 2]
@@ -50,7 +53,7 @@ soak_worker = Class.new do
 
   def perform(sqs_msg, _body)
     sleep 1.7
-    DT[:processed] << sqs_msg.message_id
+    RESULTS_LOCK.synchronize { DT[:processed] << sqs_msg.message_id }
   end
 end
 
