@@ -565,12 +565,12 @@
   one set in a Rails initializer, as it does for every other option
   - `shoryuken check` and `shoryuken start` exit 1 when the value is not an Integer after the config file is
     read (e.g. `'high'`, `nil` or `1.5` set in an initializer); they used to start and then fail every message
-    or run with a different value, and `Shoryuken::EnvironmentLoader.load_for_rails_console` now raises
-    `Shoryuken::Errors::InvalidConfigurationError` where it used to load
+    or run with a different value, and `Shoryuken::EnvironmentLoader#load`, which `load_for_rails_console`
+    calls, now raises `Shoryuken::Errors::InvalidConfigurationError` where it used to load
   - Remove the `thread_priority` key from the config file to keep a value set in Ruby
-  - Options set in `-r` files load after validation and are not checked, and a process that runs its own
-    `Shoryuken::Launcher` runs no option validation at all: a `nil` there now fails every message, it used to
-    run with the config file or default value
+  - Options set in `-r` files load after validation and are not checked, nor are the options of a process that
+    starts its own `Shoryuken::Launcher` without `Shoryuken::EnvironmentLoader#load`: a `nil` there now fails
+    every message, it used to run with the config file or default value
 
 - Fix: `auto_visibility_timeout` now extends a message by the `visibility_timeout` set in
   `sqs_client_receive_message_opts` when there is one
