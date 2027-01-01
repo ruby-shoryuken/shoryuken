@@ -91,7 +91,7 @@ module Shoryuken
     :cache_visibility_timeout=,
     :reloader,
     :reloader=,
-    :enable_reloading,
+    :enable_reloading?,
     :enable_reloading=,
     :delay
   )

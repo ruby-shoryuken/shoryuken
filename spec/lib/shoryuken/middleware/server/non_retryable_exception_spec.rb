@@ -79,6 +79,18 @@ RSpec.describe Shoryuken::Middleware::Server::NonRetryableException do
       subject.call(TestWorker.new, queue, sqs_msg, sqs_msg.body) { raise error }
     end
 
+    it 'escapes control characters from the error message' do
+      TestWorker.get_shoryuken_options['non_retryable_exceptions'] = [StandardError]
+
+      allow(sqs_queue).to receive(:delete_messages)
+
+      expect(Shoryuken.logger).to receive(:warn) do |&block|
+        expect(block.call).to include('Error: failed\\nsecond\\e')
+      end
+
+      subject.call(TestWorker.new, queue, sqs_msg, sqs_msg.body) { raise StandardError, "failed\nsecond\e" }
+    end
+
     it 'handles multiple exception classes' do
       TestWorker.get_shoryuken_options['non_retryable_exceptions'] = [ArgumentError, StandardError]
 

@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'timeout'
+
 RSpec::Matchers.define :queue_config_of do |expected|
   match do |actual|
     actual.name == expected
@@ -69,6 +71,32 @@ RSpec.describe Shoryuken::Manager do
       waiter = Thread.new { subject.await_dispatching_in_progress }
 
       expect(waiter.join(5)).to eq(waiter)
+    end
+  end
+
+  describe 'utilization sequence numbers' do
+    it 'continue across managers of one process, so a later manager gets the higher numbers' do
+      first = Shoryuken::Manager.new('default', fetcher, polling_strategy, concurrency, executor)
+      second = Shoryuken::Manager.new('default', fetcher, polling_strategy, concurrency, executor)
+      first_numbers = []
+      second_numbers = []
+      allow(first).to receive(:fire_event) do |event, _async, payload|
+        first_numbers << payload[:sequence_number] if event == :utilization_update
+      end
+      allow(second).to receive(:fire_event) do |event, _async, payload|
+        second_numbers << payload[:sequence_number] if event == :utilization_update
+      end
+
+      first.quiet
+      second.quiet
+      first.start
+      second.start
+
+      expect(first_numbers).not_to be_empty
+      expect(second_numbers).not_to be_empty
+      # A second launcher of the same group must not start again at 1, or a listener that keeps the
+      # highest number would drop all of its events
+      expect(second_numbers.min).to be > first_numbers.max
     end
   end
 
@@ -155,11 +183,12 @@ RSpec.describe Shoryuken::Manager do
       expect(subject).to receive(:fire_event).with(
         :utilization_update,
         false,
-        {
+        hash_including(
           group: 'default',
           busy_processors: 1,
-          max_processors: 1
-        }
+          max_processors: 1,
+          sequence_number: an_instance_of(Integer)
+        )
       )
       expect(Shoryuken::Processor).to receive(:process).with(q, message)
       expect(Shoryuken.logger).to receive(:info).never
@@ -192,11 +221,12 @@ RSpec.describe Shoryuken::Manager do
         expect(subject).to receive(:fire_event).with(
           :utilization_update,
           false,
-          {
+          hash_including(
             group: 'default',
             busy_processors: 1,
-            max_processors: 1
-          }
+            max_processors: 1,
+            sequence_number: an_instance_of(Integer)
+          )
         )
         expect(subject).to receive(:fire_event).with(:dispatch, false, queue_name: q.name)
         allow(subject).to receive(:batched_queue?).with(q).and_return(true)
@@ -712,6 +742,86 @@ RSpec.describe Shoryuken::Manager do
 
         expect(subject.busy).to eq(0)
       end
+    end
+  end
+
+  describe 'a rejected worker post rolled back while another worker completes' do
+    let(:released) { Queue.new }
+    let(:events) { [] }
+    let(:running_msg) { build_message('m1') }
+    let(:rejected_msg) { build_message('m2') }
+    # Accepts the first worker post on a real thread (that worker is running when the second worker
+    # post is rejected) and rejects the second one (a saturated launcher_executor). Rejecting arms the
+    # rollback hold on the dispatching thread: the next increment that thread takes is the rollback's.
+    let(:executor) do
+      Class.new do
+        def post(&block)
+          if assign_post? && (@assign_posts = @assign_posts.to_i + 1) == 2
+            Thread.current[:hold_rollback] = 1
+            raise Shoryuken::Errors::RejectedExecutionError
+          end
+
+          Thread.new(&block)
+        end
+
+        def running?
+          true
+        end
+
+        private
+
+        def assign_post?
+          caller_locations.any? { |l| l.base_label == 'assign' && l.path.end_with?('shoryuken/manager.rb') }
+        end
+      end.new
+    end
+    let(:manager) { Shoryuken::Manager.new('default', fetcher, polling_strategy, 2, executor) }
+
+    before do
+      allow(manager).to receive(:fire_event) do |event, _async, payload|
+        events << payload.dup if event == :utilization_update
+      end
+      allow(Shoryuken::Client).to receive(:queues).with(queue).and_return(double(Shoryuken::Queue, fifo?: false))
+      allow(Shoryuken::Processor).to receive(:process) { Timeout.timeout(10) { released.pop } }
+      allow(fetcher).to receive(:receive_limit).and_return(1)
+      fetches = 0
+      allow(fetcher).to receive(:fetch) do
+        fetches += 1
+        case fetches
+        when 1 then [running_msg]
+        when 2 then [rejected_msg]
+        else
+          # the rejected message is not fetched again: its later events would mask the interleaving
+          sleep 0.1
+          []
+        end
+      end
+      # Hold the rollback's increment: the held rollback releases the running worker, so its completion
+      # lands inside the window. If the rollback took its number after the lock was released, its event
+      # would carry the older busy count with the highest number and the newest event would show one
+      # busy processor while the group is idle.
+      allow_any_instance_of(Shoryuken::Helpers::AtomicCounter).to receive(:increment).and_wrap_original do |original|
+        if Thread.current[:hold_rollback] && (Thread.current[:hold_rollback] -= 1).zero?
+          released << true
+          sleep 0.3
+        end
+
+        original.call
+      end
+    end
+
+    it 'takes the rollback number inside the lock so the newest event reports the true busy count' do
+      manager.start
+      deadline = Time.now + 10
+      sleep 0.02 until events.size >= 5 || Time.now > deadline
+
+      sequences = events.map { |event| event[:sequence_number] }
+      expect(sequences.uniq.size).to eq(sequences.size)
+      newest = events.max_by { |event| event[:sequence_number] }
+      expect(newest[:busy_processors]).to eq(0)
+      expect(manager.busy).to eq(0)
+    ensure
+      manager.quiet
     end
   end
 
