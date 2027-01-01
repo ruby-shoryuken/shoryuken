@@ -1,5 +1,21 @@
 ## [Unreleased]
 
+- Fix: the `:utilization_update` payload carries a `sequence_number` that orders its busy count against the
+  group's other events
+  - Two workers of one group that finish together could deliver their events in the wrong order, so a listener
+    kept an old busy count and the group looked busy while it was idle; a listener can now keep the event with
+    the highest `sequence_number` it sees for a group and drop the ones with a lower number
+
+- Fix: log lines escape control characters from messages and cut long message text to 200 characters
+  - A job class name or an exception message with newlines no longer writes extra log lines: the control
+    characters are written escaped (`\n`, `\e`, `\u0085`)
+  - Text longer than 200 characters is cut and the cut is marked with `...`; a multi-line exception message from
+    user code now logs as one escaped line
+
+- Breaking: the default shutdown `timeout` is 25 s instead of 8
+  - A platform that waits less than 30 s after SIGTERM can kill the process before the 25 s are up: set
+    `timeout: 8` or lower there, such as plain `docker stop` (10 s) or Fly.io (5 s)
+
 - Fix: `shoryuken sqs mv` and `shoryuken sqs requeue` from a FIFO queue to a standard queue failed for every
   message: the send carried `MessageDeduplicationId`, which a standard queue rejects; a new
   `MessageDeduplicationId` is now sent only when the target queue is FIFO
@@ -26,6 +42,17 @@
   - The ActiveJob adapters' `stopping?` stays `false` after TSTP, so a continuable job runs on; it stopped at its next
     checkpoint
   - `Launcher#quiet` does the same in a process that runs its own launcher
+
+- Breaking: `Shoryuken.enable_reloading` was replaced with the `Shoryuken.enable_reloading?` reader
+  - `Shoryuken.enable_reloading` raises `NoMethodError`; read the setting with `Shoryuken.enable_reloading?`
+  - `Shoryuken.enable_reloading = true` still enables code reloading
+
+- Fix: `shoryuken start` reports a configured queue that does not exist as one
+  `[FAIL] The specified queue(s) ... do not exist.` line on stderr and exits with status 1, without a backtrace
+  - `shoryuken start -d` without `-r` printed one `[FAIL]` line per line of the raised error, each ending with its
+    class name
+  - `shoryuken start -d` with `-r` is unchanged: the error still goes only to the log file with its backtrace and
+    the launching process exits 0
 
 - Fix: a daemon (`-d`) no longer loses its signal pipe, which made it exit on TERM, INT or USR1 without a graceful
   shutdown and without waiting for its busy workers
@@ -119,7 +146,7 @@
   - Commands and their prefixes, option names, short aliases and clusters, defaults, value parsing, error messages
     (with `Did you mean?`) and exit statuses stay the same, except for these differences:
   - Help (`help`, `-h`, `--help`) lists the options with `--[no-]flag` and without Thor's brackets
-  - `-h` and `--help` after a command print its help: `shoryuken start -h` was rejected as an unknown switch
+  - `-h` and `--help` after a command print its help: `shoryuken start -h` failed with `was called with arguments ["-h"]`
   - The `tree` command that Thor added is gone
   - `-D N` as the first argument runs `start` with that delay; Thor took a leading `-D` for `help`
   - An argument after `--` is never an option value: Thor gave it to an option left without one (`start -q a -- b`
@@ -163,6 +190,11 @@
 - Enhancement: `shoryuken start -R` and `shoryuken check -R` log a warning when the total concurrency of all
   groups is larger than the ActiveRecord connection pool, naming both numbers and `max_connections` (`pool` before
   Rails 8.1)
+  - A new Rails 8.1 app has a pool of 5 and Shoryuken a default concurrency of 25: jobs that waited longer than the
+    checkout timeout (5 s by default) for a free connection failed with `ActiveRecord::ConnectionTimeoutError`, and
+    nothing said why at boot
+  - The check reads the pool size without connecting and loads `ActiveRecord::Base` for it. It is skipped when the
+    pool cannot be read, for example without `config/database.yml`
 
 - Fix: requiring `shoryuken` no longer loads `ActiveJob::Base`, so `config.active_job` settings made in
   `config/initializers` (such as `queue_adapter` and `queue_name_prefix`) take effect, in the app and in
@@ -175,14 +207,6 @@
   and re-raises the job error
   - Before, the remaining handlers were skipped and the job error was replaced by the handler's error
   - Only a `StandardError` from a handler is rescued; others (`Interrupt`, `SystemExit`) still propagate
-
-- Enhancement: `shoryuken start -R` logs a warning when the total concurrency of all groups is larger than the
-  ActiveRecord connection pool, naming both numbers and `max_connections` (`pool` before Rails 8.1)
-  - A new Rails 8.1 app has a pool of 5 and Shoryuken a default concurrency of 25: jobs that waited longer than the
-    checkout timeout (5 s by default) for a free connection failed with `ActiveRecord::ConnectionTimeoutError`, and
-    nothing said why at boot
-  - The check reads the pool size without connecting and loads `ActiveRecord::Base` for it. It is skipped when the
-    pool cannot be read, for example without `config/database.yml`
 
 - Fix: `shoryuken start` traps INT, TERM, USR1, TSTP and TTIN again after it loads the application (Rails or the `-r`
   files), and logs a warning that names where a replaced handler was defined
@@ -571,7 +595,7 @@
     processed only part of the queue. They now long-poll and stop only after several empty batches in a row
   - Messages received again after the visibility timeout expires are no longer dumped, moved or counted twice
   - Messages are still deleted only after the dump/mv, so a failed run deletes nothing and a queue larger than
-    the SQS in-flight limit (~120k standard / ~20k FIFO) drains over several runs - no message is lost
+    the SQS in-flight limit (~120k messages, standard and FIFO) drains over several runs - no message is lost
 
 - Fix: Graceful stop no longer deadlocks when a manager's dispatch loop never started (mensfeld)
   - `Launcher#stop` deadlocked when the stop arrived before the dispatch loop started, or when an embedded

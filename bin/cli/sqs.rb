@@ -316,10 +316,10 @@ module Shoryuken
         #      recently received handle for deletion (an older one can report
         #      success yet leave the message in the queue).
         #   2. Because messages stay in flight until the caller deletes them,
-        #      a queue larger than SQS's in-flight limit (~120k standard /
-        #      ~20k FIFO) cannot be drained in a single pass: once the limit
-        #      is reached receive returns empty and find_all stops. No message
-        #      is lost - re-run dump/mv to drain the remainder.
+        #      a queue larger than SQS's in-flight limit (~120k messages,
+        #      standard and FIFO) cannot be drained in a single pass: once
+        #      the limit is reached receive returns empty and find_all stops.
+        #      No message is lost - re-run dump/mv to drain the remainder.
         seen = {}
         batch_size = limit > 10 ? 10 : limit
 

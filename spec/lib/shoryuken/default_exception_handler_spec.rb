@@ -50,6 +50,18 @@ RSpec.describe Shoryuken::DefaultExceptionHandler do
 
       expect { subject.process }.to raise_error(StandardError)
     end
+
+    it 'escapes control characters from the exception message' do
+      messages = []
+      allow(Shoryuken::Logging.logger).to receive(:error) { |&block| messages << block.call }
+
+      allow_any_instance_of(TestWorker).to receive(:perform).and_raise(StandardError, "error\nsecond")
+      allow(sqs_msg).to receive(:body)
+
+      expect { subject.process }.to raise_error(StandardError)
+
+      expect(messages.first).to eq('Processor failed: error\\nsecond')
+    end
   end
 
   context 'with custom handler' do
