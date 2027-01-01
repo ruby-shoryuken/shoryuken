@@ -24,8 +24,8 @@ module Shoryuken
         @running = false
         @killed = false
         @executing = false
-        @stop_signal = ::Queue.new
-        @finished = ::Queue.new
+        # Created by #kill, and only when a caller has to wait for a run in progress
+        @finished = nil
       end
 
       # Starts the timer task execution
@@ -55,31 +55,38 @@ module Shoryuken
           @killed = true
           @running = false
           wait = @executing && Thread.current != @thread
+          @finished ||= ::Queue.new if wait
+          # Under the mutex, so the wake-up cannot fall between the timer's last
+          # @killed check and its sleep. A timer that is running its block is not
+          # woken: #kill waits for that run instead of cutting it off.
+          @thread.wakeup if first && !@executing && @thread&.alive?
         end
 
-        # Neither the wake-up nor the wait may hold the mutex: the block being waited
-        # for clears @executing under that same mutex, and a #kill caller can be
-        # force-killed by the worker pool while it waits.
-        #
-        # A sentinel wakes a pop that is waiting with a timeout on every engine.
-        # Closing the queue does not on JRuby, where an idle timer would then stay
-        # parked for a whole interval after #kill instead of stopping at once.
-        @stop_signal.push(:stop) if first
+        # The wait may not hold the mutex: the block being waited for clears
+        # @executing under that same mutex, and a #kill caller can be force-killed
+        # by the worker pool while it waits.
         @finished.pop if wait
         first
       end
 
       private
 
-      # Claims the next tick for execution, or ends the loop when the task was killed
+      # Waits for the next tick and claims it, or ends the loop when the task was killed
+      #
+      # The wait is Mutex#sleep, paired with the Thread#wakeup of #kill: it needs no object of its
+      # own, and a wake-up that arrives before the sleep is applied to it on every engine.
       #
       # @return [Boolean] true when the tick may run, false when the loop must end
       def begin_execution
         @mutex.synchronize do
-          return false if @killed
+          deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + @execution_interval
+          until @killed
+            left = deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
+            break if left <= 0
 
-          @executing = true
-          true
+            @mutex.sleep(left)
+          end
+          @executing = !@killed
         end
       end
 
@@ -97,12 +104,7 @@ module Shoryuken
         # processed). Reset to normal priority.
         Thread.current.priority = 0
 
-        loop do
-          # The pop returns nil when the interval passes and :stop when #kill woke
-          # it, so the @killed check in begin_execution decides, not the return value.
-          @stop_signal.pop(timeout: @execution_interval)
-          break unless begin_execution
-
+        while begin_execution
           begin
             @task.call
           rescue => e
@@ -119,7 +121,7 @@ module Shoryuken
         # Closing releases every #kill caller waiting for a run in progress. It
         # must run even when the loop ends through an exception, and it needs no
         # mutex: Queue#close is thread-safe on its own.
-        @finished.close
+        @finished&.close
       end
     end
   end
