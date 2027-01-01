@@ -80,8 +80,9 @@ module Shoryuken
       # Normalizes a dump message for requeuing
       #
       # @param message [Hash] the dumped message hash
+      # @param fifo_target [Boolean] whether the target queue is FIFO
       # @return [Hash] the normalized message
-      def normalize_dump_message(message)
+      def normalize_dump_message(message, fifo_target)
         # symbolize_keys is needed for keeping it compatible with `requeue`
         attributes = message[:attributes].transform_keys(&:to_sym)
 
@@ -97,8 +98,9 @@ module Shoryuken
           id: message[:message_id],
           message_body: message[:body],
           message_attributes: message_attributes,
-          # SQS drops a FIFO message whose deduplication id it saw in the last 5 minutes
-          message_deduplication_id: (SecureRandom.uuid if attributes[:MessageDeduplicationId]),
+          # A standard queue rejects MessageDeduplicationId. A FIFO target gets a new id because SQS
+          # drops a FIFO message whose deduplication id it saw in the last 5 minutes
+          message_deduplication_id: (SecureRandom.uuid if fifo_target && attributes[:MessageDeduplicationId]),
           message_group_id: attributes[:MessageGroupId]
         }
       end
@@ -213,7 +215,8 @@ module Shoryuken
       # @yield [Array<Hash>, Array<Aws::SQS::Types::BatchResultErrorEntry>] each sent batch and its rejected entries
       # @return [Array<Aws::SQS::Types::BatchResultErrorEntry>] the entries SQS did not accept
       def batch_send(url, messages, max_batch_size = 10, &block)
-        messages = messages.to_a.flatten.map(&method(:normalize_dump_message))
+        fifo_target = fifo_queue?(url)
+        messages = messages.to_a.flatten.map { |message| normalize_dump_message(message, fifo_target) }
         batch_send_normalized_messages url, messages, max_batch_size, &block
       end
 
@@ -601,7 +604,7 @@ module Shoryuken
       method_option :attributes, aliases: '-a', type: :hash, default: {}, desc: 'queue attributes'
       def create(queue_name)
         attributes = options[:attributes]
-        attributes['FifoQueue'] ||= 'true' if queue_name.end_with?('.fifo')
+        attributes['FifoQueue'] ||= 'true' if fifo_queue?(queue_name)
 
         queue_url = sqs.create_queue(queue_name: queue_name, attributes: attributes).queue_url
 
@@ -613,6 +616,16 @@ module Shoryuken
         sqs.delete_queue(queue_url: find_queue_url(queue_name))
 
         say "Queue #{queue_name} was successfully deleted", :green
+      end
+
+      private
+
+      # Returns whether a queue name or URL points to a FIFO queue
+      #
+      # @param name_or_url [String] the queue name or URL
+      # @return [Boolean] whether the queue is FIFO
+      def fifo_queue?(name_or_url)
+        name_or_url.end_with?('.fifo')
       end
     end
   end
