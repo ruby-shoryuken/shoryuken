@@ -57,10 +57,14 @@ module Shoryuken
           wait = @executing && Thread.current != @thread
         end
 
-        # Neither the close nor the wait may hold the mutex: the block being waited
+        # Neither the wake-up nor the wait may hold the mutex: the block being waited
         # for clears @executing under that same mutex, and a #kill caller can be
         # force-killed by the worker pool while it waits.
-        @stop_signal.close
+        #
+        # A sentinel wakes a pop that is waiting with a timeout on every engine.
+        # Closing the queue does not on JRuby, where an idle timer would then stay
+        # parked for a whole interval after #kill instead of stopping at once.
+        @stop_signal.push(:stop) if first
         @finished.pop if wait
         first
       end
@@ -94,8 +98,8 @@ module Shoryuken
         Thread.current.priority = 0
 
         loop do
-          # Queue#pop with a timeout returns nil on both the timeout and the close,
-          # so the @killed check in begin_execution decides, not the return value.
+          # The pop returns nil when the interval passes and :stop when #kill woke
+          # it, so the @killed check in begin_execution decides, not the return value.
           @stop_signal.pop(timeout: @execution_interval)
           break unless begin_execution
 
