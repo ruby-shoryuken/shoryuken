@@ -67,7 +67,9 @@ module Shoryuken
                        'is not a worker registered for a queue'
                      end
 
-            "#{class_name} from the shoryuken_class message attribute #{reason}, " +
+            name = Shoryuken::Logging.sanitize_log_text(class_name)
+
+            "#{name} from the shoryuken_class message attribute #{reason}, " +
               (worker_class ? "using #{worker_class} registered for #{queue}" : "and no worker is registered for #{queue}")
           end
         end
