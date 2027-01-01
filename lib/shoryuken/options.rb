@@ -275,18 +275,23 @@ module Shoryuken
       Shoryuken::Logging.logger = logger
     end
 
-    # Returns the thread priority setting
+    # Returns the thread priority option
+    #
+    # Reads {#options} on every call: a config file read after a Ruby write replaces the value, as it does for
+    # every other option key
     #
     # @return [Integer] the thread priority
     def thread_priority
-      @thread_priority ||= options[:thread_priority]
+      options[:thread_priority]
     end
 
-    # Sets the thread priority
+    # Sets the thread priority option
     #
     # @param value [Integer] the thread priority value
     # @return [Integer] the thread priority
-    attr_writer :thread_priority
+    def thread_priority=(value)
+      options[:thread_priority] = value
+    end
 
     # Registers a worker class with the worker registry
     #

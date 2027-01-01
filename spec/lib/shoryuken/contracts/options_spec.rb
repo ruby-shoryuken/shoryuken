@@ -76,6 +76,54 @@ RSpec.describe Shoryuken::Contracts::Options do
 
       validate(options.merge(groups: { custom: { queues: ['q1'], dealy: 5 } }))
     end
+
+    %w[
+      cache_visibility_timeout
+      active_job_queue_name_prefixing
+      fifo_message_deduplication
+      active_job_fifo_message_deduplication
+      enable_reloading
+    ].each do |key|
+      it "warns with the Ruby setter for the Ruby-only setting #{key}" do
+        expect(Shoryuken.logger).to receive(:warn) do |&block|
+          expect(block.call).to eq("Option '#{key}' is ignored; set it in Ruby with Shoryuken.#{key} = ...")
+        end
+
+        expect { validate(options.merge(key.to_sym => true)) }.not_to raise_error
+      end
+    end
+
+    it 'warns with the group path and the Ruby setter for a Ruby-only setting in a group' do
+      expect(Shoryuken.logger).to receive(:warn) do |&block|
+        expect(block.call).to eq(
+          "Option 'groups.custom.cache_visibility_timeout' is ignored; " \
+          'set it in Ruby with Shoryuken.cache_visibility_timeout = ...'
+        )
+      end
+
+      validate(options.merge(groups: { custom: { queues: ['q1'], cache_visibility_timeout: true } }))
+    end
+
+    it 'warns once per key when a Ruby-only setting sits next to a typo' do
+      expect(Shoryuken.logger).to receive(:warn).ordered do |&block|
+        expect(block.call).to eq("Unknown option 'concurency' is ignored; check it for a typo")
+      end
+      expect(Shoryuken.logger).to receive(:warn).ordered do |&block|
+        expect(block.call).to eq(
+          "Option 'cache_visibility_timeout' is ignored; set it in Ruby with Shoryuken.cache_visibility_timeout = ..."
+        )
+      end
+
+      validate(options.merge(concurency: 10, cache_visibility_timeout: true))
+    end
+
+    it 'warns with the typo text for a key that is not a String' do
+      expect(Shoryuken.logger).to receive(:warn) do |&block|
+        expect(block.call).to eq("Unknown option '1' is ignored; check it for a typo")
+      end
+
+      expect { validate(options.merge(1 => 'x')) }.not_to raise_error
+    end
   end
 
   context 'with a wrong type' do

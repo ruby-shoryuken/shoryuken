@@ -57,8 +57,9 @@
   - `[FAIL] Shoryuken.default_worker_options.auto_delte is not a known worker option` for an unknown key
   - Both commands now exit 1 for a configuration that passed `check` and booted before, and
     `Shoryuken::EnvironmentLoader.load_for_rails_console` raises `Shoryuken::Errors::InvalidConfigurationError`
-  - `shoryuken start -d` exits 1 without `-r`; with `-r` the daemon logs the `[FAIL]` line to its logfile and
-    stops while the launching command exits 0, as for other errors in required files
+  - `shoryuken start -d` exits 1 without `-r` or `require` in the config file; with either the daemon logs the
+    `[FAIL]` line to its logfile and stops while the launching command exits 0, as for other errors in required
+    files
   - keys written after the CLI has booted, or in a process that runs neither `check` nor `start`, are not checked
 
 - Breaking: `Shoryuken.enable_reloading` was replaced with the `Shoryuken.enable_reloading?` reader
@@ -114,8 +115,9 @@
     for a known Symbol key
   - Both commands now exit 1 for a configuration that passed `check` and booted before, and
     `Shoryuken::EnvironmentLoader.load_for_rails_console` raises `Shoryuken::Errors::InvalidConfigurationError`
-  - `shoryuken start -d` exits 1 without `-r`; with `-r` the daemon logs the `[FAIL]` line to its logfile and
-    stops while the launching command exits 0, as for other errors in required files
+  - `shoryuken start -d` exits 1 without `-r` or `require` in the config file; with either the daemon logs the
+    `[FAIL]` line to its logfile and stops while the launching command exits 0, as for other errors in required
+    files
   - keys written after the CLI has booted, or in a process that runs neither `check` nor `start`, are not checked
 
 - Fix: `shoryuken check` rejects a `polling_strategy` that is not a polling strategy, including one inherited
@@ -560,9 +562,22 @@
     not a non-negative number, a malformed `queues` entry or group) now raise
     `Shoryuken::Errors::InvalidConfigurationError` naming the option, instead of failing later or being ignored
   - Unknown keys, globally or in a group (e.g. a mistyped `concurency`), log a warning naming the key; they are not
-    rejected, so custom keys kept in the options keep working
+    rejected, so custom keys kept in the options keep working. A key that names a Ruby-only setting
+    (`cache_visibility_timeout`, `active_job_queue_name_prefixing`, `fifo_message_deduplication`,
+    `active_job_fifo_message_deduplication` or `enable_reloading`) gets a warning naming its Ruby setter instead
   - Validation runs on `Shoryuken::Contractable`, a copy of the karafka-core contract layer (MIT), with no new
     dependency
+
+- Breaking: `Shoryuken.thread_priority=` sets the `thread_priority` option, so the config file value wins over
+  one set in a Rails initializer, as it does for every other option
+  - `shoryuken check` and `shoryuken start` exit 1 when the value is not an Integer after the config file is
+    read (e.g. `'high'`, `nil` or `1.5` set in an initializer); they used to start and then fail every message
+    or run with a different value, and `Shoryuken::EnvironmentLoader#load`, which `load_for_rails_console`
+    calls, now raises `Shoryuken::Errors::InvalidConfigurationError` where it used to load
+  - Remove the `thread_priority` key from the config file to keep a value set in Ruby
+  - Options set in `-r` files load after validation and are not checked, nor are the options of a process that
+    starts its own `Shoryuken::Launcher` without `Shoryuken::EnvironmentLoader#load`: a `nil` there now fails
+    every message, it used to run with the config file or default value
 
 - Fix: `auto_visibility_timeout` now extends a message by the `visibility_timeout` set in
   `sqs_client_receive_message_opts` when there is one
