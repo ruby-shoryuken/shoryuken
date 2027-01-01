@@ -25,14 +25,14 @@ Shoryuken.add_group('default', 2)
 # The queue's VisibilityTimeout is 6 s, so the timer fires its first extension
 # 1 s into the job. Each queue gets one message, so one latch per queue matches
 # one extension with the job that waits for it.
-EXTENSION_STARTED = { DONE_QUEUE => Queue.new, RETRY_QUEUE => Queue.new }
+EXTENSION_STARTED = { DONE_QUEUE => Queue.new, RETRY_QUEUE => Queue.new }.freeze
 
 def record(queue_name, event)
   DT[:events] << [queue_name, event]
 end
 
 def events_for(queue_name)
-  DT[:events].select { |queue, event| queue == queue_name }.map(&:last)
+  DT[:events].select { |queue, _| queue == queue_name }.map(&:last)
 end
 
 def extension_started(queue_name)
@@ -43,9 +43,11 @@ end
 # TimerTask#kill, so the extension is in progress exactly at the job end.
 def wait_for_job_end(queue_name)
   deadline = Time.now + 10
-  until (worker = DT[:worker_threads].reverse.find { |queue, _| queue == queue_name }) &&
-      DT[:events].any? { |queue, event| queue == queue_name && event == :performed } &&
-      worker.last.stop?
+  loop do
+    worker = DT[:worker_threads].reverse.find { |queue, _| queue == queue_name }
+    performed = DT[:events].any? { |queue, event| queue == queue_name && event == :performed }
+    break if worker && performed && worker.last.stop?
+
     raise "the job on #{queue_name} never reached its end" if Time.now > deadline
 
     sleep 0.01
@@ -112,12 +114,12 @@ poll_queues_until(timeout: 30) do
 end
 
 assert_equal(
-  [:performed, :extended, :deleted],
+  %i[performed extended deleted],
   events_for(DONE_QUEUE),
   "the extension in progress must be sent before the delete, got #{events_for(DONE_QUEUE)}"
 )
 assert_equal(
-  [:performed, :extended, :backoff],
+  %i[performed extended backoff],
   events_for(RETRY_QUEUE),
   "the extension in progress must be sent before the backoff, got #{events_for(RETRY_QUEUE)}"
 )

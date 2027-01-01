@@ -399,9 +399,7 @@ RSpec.describe Shoryuken::Helpers::TimerTask do
 
   describe '#kill while the task runs' do
     def wait_until(deadline = Time.now + 1)
-      until yield || Time.now > deadline
-        Thread.pass
-      end
+      Thread.pass until yield || Time.now > deadline
     end
 
     it 'does not interrupt a run in progress and returns after it' do

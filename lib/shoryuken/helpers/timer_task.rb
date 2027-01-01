@@ -41,10 +41,9 @@ module Shoryuken
         self
       end
 
-      # Stops the timer task. A timer that is waiting for its next run ends at once.
-      # A run already in progress is never interrupted: #kill waits for it to finish, so
-      # a task call is never cut off. A #kill from inside the task block does not wait
-      # for itself.
+      # Stops the timer task. A timer that is waiting for its next run ends at once. A run already in progress is never
+      # interrupted: #kill waits for it to finish, so a task call is never cut off. A #kill from inside the task block
+      # does not wait for itself.
       #
       # @return [Boolean] true on the first call, false on any later call
       def kill
