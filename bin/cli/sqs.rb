@@ -12,13 +12,13 @@ module Shoryuken
       # @see https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/quotas-messages.html
       MAX_BATCH_SIZE = 1024 * 1024
 
-      # Long-poll wait (seconds) used when draining a queue in find_all, so a
+      # Long-poll wait (seconds) used when draining a queue in receive_batches, so a
       # short-poll empty batch doesn't end dump/mv prematurely.
-      FIND_ALL_WAIT_SECONDS = 1
+      RECEIVE_BATCHES_WAIT_SECONDS = 1
 
-      # Number of consecutive empty long-poll batches before find_all concludes
+      # Number of consecutive empty long-poll batches before receive_batches concludes
       # the queue is drained.
-      FIND_ALL_MAX_EMPTY_BATCHES = 3
+      RECEIVE_BATCHES_MAX_EMPTY_BATCHES = 3
 
       namespace :sqs
       class_option :endpoint, aliases: '-e', type: :string, default: ENV['SHORYUKEN_SQS_ENDPOINT'], desc: 'Endpoint URL'
@@ -301,78 +301,7 @@ module Shoryuken
       # @yield [Aws::SQS::Types::Message] yields each received message
       # @return [Integer] the number of messages received
       def find_all(url, limit, &block)
-        count = 0
-        empty_batches = 0
-        # Callers (dump/mv) collect messages and only delete them after this
-        # method returns (so a failed dump/mv deletes nothing), which means
-        # nothing is removed from the queue during the drain. Two consequences:
-        #
-        #   1. A large drain can outlast the queue's visibility timeout, at
-        #      which point already-received messages become visible again and
-        #      are handed back on a later receive. `seen` maps message id to
-        #      the first yielded message so those re-reads are not yielded,
-        #      counted, or dumped/moved twice - but the newest receipt handle
-        #      is copied onto that message, because SQS only honors the most
-        #      recently received handle for deletion (an older one can report
-        #      success yet leave the message in the queue).
-        #   2. Because messages stay in flight until the caller deletes them,
-        #      a queue larger than SQS's in-flight limit (~120k messages,
-        #      standard and FIFO) cannot be drained in a single pass: once
-        #      the limit is reached receive returns empty and find_all stops.
-        #      No message is lost - re-run dump/mv to drain the remainder.
-        seen = {}
-        batch_size = limit > 10 ? 10 : limit
-
-        loop do
-          n = limit - count
-          batch_size = n if n < batch_size
-
-          messages = sqs.receive_message(
-            queue_url: url,
-            max_number_of_messages: batch_size,
-            # Long poll: short polling (the default wait_time_seconds: 0)
-            # samples only a subset of SQS hosts and routinely returns an empty
-            # batch even when the queue still has messages, which made dump/mv
-            # stop early and miss messages on real (distributed) SQS.
-            wait_time_seconds: FIND_ALL_WAIT_SECONDS,
-            attribute_names: ['All'],
-            message_attribute_names: ['All']
-          ).messages || []
-
-          # Split first-time messages from re-reads (same id handed back after
-          # the visibility timeout lapsed). A batch of only re-reads counts as
-          # empty so the drain still terminates.
-          fresh = []
-          messages.each do |message|
-            if (previous = seen[message.message_id])
-              # Keep the newest receipt handle on the already-yielded message
-              # so the caller's deferred batch_delete targets a handle SQS
-              # still accepts.
-              previous.receipt_handle = message.receipt_handle
-            else
-              seen[message.message_id] = message
-              fresh << message
-            end
-          end
-
-          fresh.each(&block)
-
-          count += fresh.size
-
-          break if count >= limit
-
-          # Even with long polling an occasional empty batch is possible while
-          # messages remain, so only give up after several consecutive batches
-          # that yielded no new messages.
-          if fresh.empty?
-            empty_batches += 1
-            break if empty_batches >= FIND_ALL_MAX_EMPTY_BATCHES
-          else
-            empty_batches = 0
-          end
-        end
-
-        count
+        receive_batches(url, limit) { |messages| messages.each(&block) }
       end
 
       # Lists queues and prints their attributes as a table
@@ -447,38 +376,69 @@ module Shoryuken
         fail_task "File #{path} already exists" if File.exist?(path)
 
         url = find_queue_url(queue_name)
+        # A FIFO source holds a message group back while its messages are in flight, so only
+        # deleting between the receives drains a group past one receive
+        rounds = options[:delete] && fifo_queue?(url)
 
         messages = []
-
+        count = 0
+        saved_bytes = nil
+        not_deleted = []
+        stopped = nil
+        completed = nil
         file = nil
 
         begin
-          count = find_all(url, options[:number]) do |m|
-            file ||= File.open(path, 'w')
+          receive_batches(url, options[:number]) do |batch|
+            # sync so a line has left Ruby before its messages are deleted
+            file ||= File.open(path, 'w').tap { |f| f.sync = true }
+            batch.each { |message| file.puts(JSON.dump(dump_message(message))) }
+            count += batch.size
 
-            file.puts(JSON.dump(dump_message(m)))
-
-            messages << m if options[:delete]
+            if rounds
+              saved_bytes = file.size
+              not_deleted.concat(batch_delete(url, batch))
+              break unless not_deleted.empty?
+            elsif options[:delete]
+              messages.concat(batch)
+            end
           end
+
+          unless rounds
+            saved_bytes = file.size if file
+            not_deleted.concat(batch_delete(url, messages)) if options[:delete]
+          end
+          completed = true
+        rescue *request_errors, SystemCallError => e
+          raise e unless rounds && saved_bytes
+
+          stopped = e
         ensure
-          # A file left by a failed dump would block every later dump of the queue that day
-          if file && count.nil?
+          if file
             file.close
-            File.delete(path)
+            unless completed
+              # A file left by a failed dump would block every later dump of the queue that day
+              # Keep what an earlier round saved: its messages are already deleted from the queue
+              saved_bytes ? File.truncate(path, saved_bytes) : File.delete(path)
+            end
           end
         end
-
-        not_deleted = options[:delete] ? batch_delete(url, messages) : []
 
         if count.zero?
           say "Queue #{queue_name} is empty", :yellow
         else
           say "Dump saved in #{path} with #{count} messages", :green
+          fifo_drain_hint(queue_name, url, rounds)
+        end
+
+        if stopped
+          fail_task(
+            "Stopped the dump of #{queue_name}: #{request_error(stopped)}. " \
+            "The messages that were not deleted stay in #{queue_name}"
+          )
         end
 
         fail_task "Could not delete #{not_deleted.size} dumped messages from #{queue_name}" unless not_deleted.empty?
-      ensure
-        file&.close
       end
 
       desc 'requeue QUEUE-NAME PATH', 'Requeues messages from a dump file'
@@ -521,48 +481,38 @@ module Shoryuken
 
         url_source = find_queue_url(queue_name_source)
         url_target = find_queue_url(queue_name_target)
-        messages = []
+        # A FIFO source holds a message group back while its messages are in flight, so only
+        # deleting between the receives drains a group past one receive. Moving a queue onto
+        # itself would receive its own copies again, so it stays one-pass.
+        rounds = options[:delete] && fifo_queue?(url_source) && url_source != url_target
 
-        count = find_all(url_source, options[:number]) do |m|
-          messages << m
-        end
-
-        by_id = messages.to_h { |m| [m.message_id, m] }
+        count = 0
         moved = []
         rejected = []
         not_deleted = []
+        unsent = 0
         error = nil
         delete_error = nil
+        receive_error = nil
 
         begin
-          # Deleting each accepted batch at once keeps a later failed batch from leaving sent messages in the source
-          batch_send(url_target, messages.map(&:to_h)) do |batch, batch_failed|
-            failed_ids = batch_failed.to_set(&:id)
-            accepted, refused = batch.map { |entry| by_id[entry[:id]] }.partition do |m|
-              !failed_ids.include?(m.message_id)
-            end
+          each_round(url_source, options[:number], rounds) do |messages|
+            count += messages.size
+            round = move_round(url_source, url_target, messages, moved, rejected)
+            not_deleted.concat(round[:not_deleted])
+            unsent = round[:unsent]
+            error = round[:error]
+            delete_error = round[:delete_error]
 
-            moved.concat(accepted)
-            rejected.concat(refused)
-            next unless options[:delete]
-
-            begin
-              not_deleted.concat(batch_delete(url_source, accepted))
-            rescue *request_errors => e
-              # The batch is in the target: sending more would leave more messages in both queues
-              delete_error = e
-              not_deleted.concat(accepted)
-              break
-            end
+            # A kept message must not be taken again in this run and no later round may
+            # overtake it, so a round with a failure is the last one
+            break if error || delete_error || !(round[:rejected].empty? && round[:not_deleted].empty?)
           end
         rescue *request_errors => e
-          error = e
-        end
+          raise e if moved.empty?
 
-        moved_ids = moved.to_set(&:message_id)
-        not_moved = messages.reject { |m| moved_ids.include?(m.message_id) }
-        batch_release(url_source, not_moved) unless not_moved.empty?
-        unsent = not_moved.size - rejected.size
+          receive_error = e
+        end
 
         if error
           fail_task(
@@ -578,10 +528,17 @@ module Shoryuken
             "Moved #{moved.size} messages before the error",
             quit: false
           )
+        elsif receive_error
+          fail_task(
+            "Could not receive more messages from #{queue_name_source}: #{request_error(receive_error)}. " \
+            "Moved #{moved.size} messages before the error",
+            quit: false
+          )
         elsif count.zero?
           say "Queue #{queue_name_source} is empty", :yellow
         else
           say "Moved #{moved.size} messages from #{queue_name_source} to #{queue_name_target}", :green
+          fifo_drain_hint(queue_name_source, url_source, rounds)
         end
 
         unless rejected.empty?
@@ -590,7 +547,7 @@ module Shoryuken
         unless not_deleted.empty?
           fail_task "Could not delete #{not_deleted.size} moved messages from #{queue_name_source}", quit: false
         end
-        exit(1) unless error.nil? && delete_error.nil? && rejected.empty? && not_deleted.empty?
+        exit(1) unless error.nil? && delete_error.nil? && receive_error.nil? && rejected.empty? && not_deleted.empty?
       end
 
       desc 'purge QUEUE-NAME', 'Deletes the messages in a queue'
@@ -619,6 +576,180 @@ module Shoryuken
       end
 
       private
+
+      # Receives messages from a queue up to a limit, yielding each non-empty batch as it
+      # arrives
+      #
+      # @param url [String] the queue URL
+      # @param limit [Integer, Float] maximum messages to receive
+      # @yield [Array<Aws::SQS::Types::Message>] one non-empty receive batch
+      # @return [Integer] the number of messages received
+      def receive_batches(url, limit)
+        count = 0
+        empty_batches = 0
+        # A caller that collects every batch and deletes them only after this method
+        # returns (so a failed dump/mv deletes nothing) removes nothing from the queue
+        # during the drain. Two consequences:
+        #
+        #   1. A large drain can outlast the queue's visibility timeout, at
+        #      which point already-received messages become visible again and
+        #      are handed back on a later receive. `seen` maps message id to
+        #      the first yielded message so those re-reads are not yielded,
+        #      counted, or dumped/moved twice - but the newest receipt handle
+        #      is copied onto that message, because SQS only honors the most
+        #      recently received handle for deletion (an older one can report
+        #      success yet leave the message in the queue).
+        #   2. Because messages stay in flight until the caller deletes them,
+        #      a queue larger than SQS's in-flight limit (~120k messages,
+        #      standard and FIFO) cannot be drained in a single pass: once
+        #      the limit is reached receive returns empty and the drain stops.
+        #      No message is lost - re-run dump/mv to drain the remainder.
+        #
+        # A caller that deletes each batch before the next receive (a FIFO source) sees
+        # neither: SQS holds a message group back while its earlier messages are in
+        # flight, which is exactly what makes that caller drain a group past one receive.
+        seen = {}
+        batch_size = limit > 10 ? 10 : limit
+
+        loop do
+          n = limit - count
+          batch_size = n if n < batch_size
+
+          messages = sqs.receive_message(
+            queue_url: url,
+            max_number_of_messages: batch_size,
+            # Long poll: short polling (the default wait_time_seconds: 0)
+            # samples only a subset of SQS hosts and routinely returns an empty
+            # batch even when the queue still has messages, which made dump/mv
+            # stop early and miss messages on real (distributed) SQS.
+            wait_time_seconds: RECEIVE_BATCHES_WAIT_SECONDS,
+            attribute_names: ['All'],
+            message_attribute_names: ['All']
+          ).messages || []
+
+          # Split first-time messages from re-reads (same id handed back after
+          # the visibility timeout lapsed). A batch of only re-reads counts as
+          # empty so the drain still terminates.
+          fresh = []
+          messages.each do |message|
+            if (previous = seen[message.message_id])
+              # Keep the newest receipt handle on the already-yielded message
+              # so the caller's batch_delete targets a handle SQS still accepts.
+              previous.receipt_handle = message.receipt_handle
+            else
+              seen[message.message_id] = message
+              fresh << message
+            end
+          end
+
+          yield fresh unless fresh.empty?
+
+          count += fresh.size
+
+          break if count >= limit
+
+          # Even with long polling an occasional empty batch is possible while
+          # messages remain, so only give up after several consecutive batches
+          # that yielded no new messages.
+          if fresh.empty?
+            empty_batches += 1
+            break if empty_batches >= RECEIVE_BATCHES_MAX_EMPTY_BATCHES
+          else
+            empty_batches = 0
+          end
+        end
+
+        count
+      end
+
+      # Yields the messages to take from a queue as one or more rounds: one round per receive
+      # when the caller deletes between the rounds, else one round with everything the drain
+      # collected
+      #
+      # @param url [String] the queue URL
+      # @param limit [Integer, Float] maximum messages to take
+      # @param rounds [Boolean] whether each receive is its own round
+      # @yield [Array<Aws::SQS::Types::Message>] one round's messages, never empty
+      # @return [void]
+      def each_round(url, limit, rounds, &block)
+        return receive_batches(url, limit, &block) if rounds
+
+        messages = []
+        find_all(url, limit) { |message| messages << message }
+        yield messages unless messages.empty?
+      end
+
+      # Moves one round's messages to the target, deletes the moved ones from the source and
+      # makes the rest visible again
+      #
+      # @param url_source [String] the source queue URL
+      # @param url_target [String] the target queue URL
+      # @param messages [Array<Aws::SQS::Types::Message>] the round's messages
+      # @param moved [Array<Aws::SQS::Types::Message>] collects the messages the target accepted
+      # @param rejected [Array<Aws::SQS::Types::Message>] collects the entries the target refused
+      # @return [Hash] the round's :rejected and :not_deleted entries, its :unsent message
+      #   count and the :error or :delete_error of a request that failed
+      def move_round(url_source, url_target, messages, moved, rejected)
+        by_id = messages.to_h { |m| [m.message_id, m] }
+        round_moved = []
+        round_rejected = []
+        round_not_deleted = []
+        error = nil
+        delete_error = nil
+
+        begin
+          # Deleting each accepted batch at once keeps a later failed batch from leaving sent messages in the source
+          batch_send(url_target, messages.map(&:to_h)) do |batch, batch_failed|
+            failed_ids = batch_failed.to_set(&:id)
+            accepted, refused = batch.map { |entry| by_id[entry[:id]] }.partition { |m| !failed_ids.include?(m.message_id) }
+
+            moved.concat(accepted)
+            round_moved.concat(accepted)
+            rejected.concat(refused)
+            round_rejected.concat(refused)
+            next unless options[:delete]
+
+            begin
+              round_not_deleted.concat(batch_delete(url_source, accepted))
+            rescue *request_errors => e
+              # The batch is in the target: sending more would leave more messages in both queues
+              delete_error = e
+              round_not_deleted.concat(accepted)
+              break
+            end
+          end
+        rescue *request_errors => e
+          error = e
+        end
+
+        # Ids do not repeat across rounds (receive_batches hands each message once), so the
+        # round's own moved set answers this; the run's would make every round O(run)
+        moved_ids = round_moved.to_set(&:message_id)
+        not_moved = messages.reject { |m| moved_ids.include?(m.message_id) }
+        batch_release(url_source, not_moved) unless not_moved.empty?
+
+        {
+          rejected: round_rejected,
+          not_deleted: round_not_deleted,
+          unsent: not_moved.size - round_rejected.size,
+          error: error,
+          delete_error: delete_error
+        }
+      end
+
+      # Prints one line when a FIFO source was drained without rounds: SQS holds a message
+      # group back while its earlier messages are in flight, so such a run takes only the
+      # first receive of each group and the source can hold more messages of those groups
+      #
+      # @param queue_name [String] the source queue name, as printed
+      # @param url [String] the source queue URL
+      # @param rounds [Boolean] whether the run received in rounds
+      # @return [void]
+      def fifo_drain_hint(queue_name, url, rounds)
+        return if rounds || !fifo_queue?(url)
+
+        say "#{queue_name} is a FIFO queue: it can hold more messages of the same message groups", :yellow
+      end
 
       # Returns whether a queue name or URL points to a FIFO queue
       #
