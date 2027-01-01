@@ -163,6 +163,20 @@ RSpec.describe Shoryuken::DefaultWorkerRegistry do
           end
         end
 
+        it 'escapes control characters from the class name in the warning' do
+          allow(Shoryuken.logger).to receive(:warn).and_call_original
+          message = build_message('default', "Ghost\nsecond\e")
+
+          subject.fetch_worker('default', message)
+
+          expect(Shoryuken.logger).to have_received(:warn) do |&block|
+            expect(block.call).to eq(
+              'Ghost\\nsecond\\e from the shoryuken_class message attribute is not a worker registered ' \
+              'for a queue, using TestWorker registered for default'
+            )
+          end
+        end
+
         it 'returns nil and logs a warning when no worker is registered for that queue' do
           allow(Shoryuken.logger).to receive(:warn).and_call_original
           message = build_message('other', RegistryUnregisteredWorker)

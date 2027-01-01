@@ -39,14 +39,15 @@ module Shoryuken
       worker_perform = proc do
         return logger.error { "No worker found for #{queue}" } unless worker
 
-        Shoryuken::Logging.with_context("#{worker_name(worker.class, sqs_msg, body)}/#{queue}/#{sqs_msg.message_id}") do
+        name = Shoryuken::Logging.sanitize_log_text(worker_name(worker.class, sqs_msg, body))
+        Shoryuken::Logging.with_context("#{name}/#{queue}/#{sqs_msg.message_id}") do
           worker.class.server_middleware.invoke(worker, queue, sqs_msg, body) do
             worker.perform(sqs_msg, body)
           end
         end
       end
 
-      if Shoryuken.enable_reloading
+      if Shoryuken.enable_reloading?
         Shoryuken.reloader.call do
           worker_perform.call
         end
@@ -72,7 +73,10 @@ module Shoryuken
     def call_exception_handler(handler, error)
       handler.call(error, queue, sqs_msg)
     rescue StandardError => e
-      logger.error { "Exception handler #{exception_handler_label(handler)} failed: #{e.class}: #{e.message}" }
+      logger.error do
+        "Exception handler #{exception_handler_label(handler)} failed: #{e.class}: " \
+        "#{Shoryuken::Logging.sanitize_log_text(e.message)}"
+      end
     end
 
     # Names an exception handler for the log without its state: a handler object can hold a token or a webhook URL

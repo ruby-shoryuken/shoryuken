@@ -6,10 +6,16 @@
 # `startup` fires once, first. The group then reports its utilization (busy 0), dispatches from the queue (the
 # payload names it) and reports busy 1 for the message. USR1 then fires quiet and shutdown; the group reports busy
 # 0 when the in-flight message is done, and stopped fires after it, as the last event. Each of quiet, shutdown and
-# stopped fires once.
+# stopped fires once. Each utilization payload carries a sequence number that grows with the events.
 
 def parse_events(log)
-  log.scan(/lifecycle event: (\w+) (\{.*\})$/).map { |event, payload| [event, JSON.parse(payload)] }
+  log.scan(/lifecycle event: (\w+) (\{.*\})$/).map do |event, payload|
+    [event, JSON.parse(payload).reject { |key, _| key == 'sequence_number' }]
+  end
+end
+
+def utilization_sequences(log)
+  log.scan(/lifecycle event: utilization_update (\{.*\})$/).map { |(payload)| JSON.parse(payload)['sequence_number'] }
 end
 
 setup_sqs
@@ -65,6 +71,17 @@ with_queue_and_dir do |queue, dir|
 
   refute(dispatches.empty?, "dispatch must fire, got: #{output}")
   assert_equal([{ 'queue_name' => queue }], dispatches.map(&:last).uniq, "dispatch must name the queue, got: #{output}")
+
+  sequences = utilization_sequences(output)
+  assert(
+    sequences.size == 3 && sequences.all?(Integer),
+    "each utilization_update payload must carry an integer sequence_number, got: #{output}"
+  )
+  assert_equal(
+    sequences.uniq.sort,
+    sequences,
+    "the sequence numbers must be unique and grow with the events, got: #{sequences.inspect}"
+  )
 
   first_dispatch = events.index { |event, _payload| event == 'dispatch' }
   group_started = events.index(['utilization_update', idle])
