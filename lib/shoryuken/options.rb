@@ -350,7 +350,7 @@ module Shoryuken
     end
 
     # Returns the default worker options hash. Workers read them with String keys, so `shoryuken check` and
-    # `shoryuken start` fail on any other key
+    # `shoryuken start` fail on any other key or on a key that is not a worker option
     #
     # @return [Hash{String => Object}] the default worker options
     def default_worker_options

@@ -22,6 +22,14 @@ module Shoryuken
       private_constant :KNOWN_KEYS
 
       class << self
+        # Checks whether Shoryuken reads a worker option key
+        #
+        # @param key [Object] the option key
+        # @return [Boolean] true if the key names a worker option Shoryuken reads
+        def known_key?(key)
+          KNOWN_KEYS.include?(key.to_s)
+        end
+
         private
 
         # Checks for a body parser BodyParser can use, so a typo fails when the worker loads instead of every message
@@ -40,7 +48,7 @@ module Shoryuken
       optional('body_parser') { |value| valid_body_parser?(value) }
 
       virtual do |data|
-        (data.keys.map(&:to_s) - KNOWN_KEYS).map { |key| [[key], :unknown] }
+        data.keys.reject { |key| known_key?(key) }.map { |key| [[key], :unknown] }
       end
     end
   end
