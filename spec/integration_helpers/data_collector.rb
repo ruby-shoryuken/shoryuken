@@ -21,10 +21,10 @@ class DataCollector
     LOCK = Monitor.new
     private_constant :LOCK
 
-    # The calls the scenarios make on a collected value: the mutators, the dot
-    # reads, the index read and `-`. A comparison from the other side
-    # (`expected == DT[:x]`) reads the array through its own receiver and stays
-    # unlocked.
+    # What these lists cover: the mutators, the dot reads, the index read, `-` and
+    # the `to_s` that string interpolation calls. Two calls stay unlocked: a
+    # comparison from the other side (`expected == DT[:x]`) and a destructuring
+    # assignment (`a, b = DT[:x]`) both read the array without this lock.
     MUTATORS = %i[<< concat delete clear].freeze
     READS = %i[
       [] - all? any? compact count drop each each_cons empty? filter_map find
