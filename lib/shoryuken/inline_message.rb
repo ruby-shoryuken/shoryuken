@@ -21,17 +21,17 @@ module Shoryuken
   ) do
     # Queue URL of the queue the message came from.
     #
-    # @return [String, nil] always nil: inline execution has no SQS queue
+    # @return [String, nil] nil unless set: inline execution has no SQS queue
     attr_accessor :queue_url
 
     # SQS client used for message operations.
     #
-    # @return [Aws::SQS::Client, nil] always nil: inline execution builds none
+    # @return [Aws::SQS::Client, nil] nil unless set: inline execution builds none
     attr_accessor :client
 
     # Raw SQS message data as received from SQS.
     #
-    # @return [Aws::SQS::Types::Message, nil] always nil: inline execution receives no SQS message
+    # @return [Aws::SQS::Types::Message, nil] nil unless set: inline execution receives no SQS message
     attr_accessor :data
 
     # Inline execution runs a message once and has no dead-letter queue.
