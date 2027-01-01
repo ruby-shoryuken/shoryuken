@@ -304,91 +304,6 @@ module Shoryuken
         receive_batches(url, limit) { |messages| messages.each(&block) }
       end
 
-      # Receives messages from a queue up to a limit, yielding each non-empty batch as it
-      # arrives
-      #
-      # @param url [String] the queue URL
-      # @param limit [Integer, Float] maximum messages to receive
-      # @yieldparam messages [Array<Aws::SQS::Types::Message>] one non-empty receive batch
-      # @return [Integer] the number of messages received
-      def receive_batches(url, limit)
-        count = 0
-        empty_batches = 0
-        # A caller that collects every batch and deletes them only after this method
-        # returns (so a failed dump/mv deletes nothing) removes nothing from the queue
-        # during the drain. Two consequences:
-        #
-        #   1. A large drain can outlast the queue's visibility timeout, at
-        #      which point already-received messages become visible again and
-        #      are handed back on a later receive. `seen` maps message id to
-        #      the first yielded message so those re-reads are not yielded,
-        #      counted, or dumped/moved twice - but the newest receipt handle
-        #      is copied onto that message, because SQS only honors the most
-        #      recently received handle for deletion (an older one can report
-        #      success yet leave the message in the queue).
-        #   2. Because messages stay in flight until the caller deletes them,
-        #      a queue larger than SQS's in-flight limit (~120k messages,
-        #      standard and FIFO) cannot be drained in a single pass: once
-        #      the limit is reached receive returns empty and the drain stops.
-        #      No message is lost - re-run dump/mv to drain the remainder.
-        #
-        # A caller that deletes each batch before the next receive (a FIFO source) sees
-        # neither: SQS holds a message group back while its earlier messages are in
-        # flight, which is exactly what makes that caller drain a group past one receive.
-        seen = {}
-        batch_size = limit > 10 ? 10 : limit
-
-        loop do
-          n = limit - count
-          batch_size = n if n < batch_size
-
-          messages = sqs.receive_message(
-            queue_url: url,
-            max_number_of_messages: batch_size,
-            # Long poll: short polling (the default wait_time_seconds: 0)
-            # samples only a subset of SQS hosts and routinely returns an empty
-            # batch even when the queue still has messages, which made dump/mv
-            # stop early and miss messages on real (distributed) SQS.
-            wait_time_seconds: RECEIVE_BATCHES_WAIT_SECONDS,
-            attribute_names: ['All'],
-            message_attribute_names: ['All']
-          ).messages || []
-
-          # Split first-time messages from re-reads (same id handed back after
-          # the visibility timeout lapsed). A batch of only re-reads counts as
-          # empty so the drain still terminates.
-          fresh = []
-          messages.each do |message|
-            if (previous = seen[message.message_id])
-              # Keep the newest receipt handle on the already-yielded message
-              # so the caller's batch_delete targets a handle SQS still accepts.
-              previous.receipt_handle = message.receipt_handle
-            else
-              seen[message.message_id] = message
-              fresh << message
-            end
-          end
-
-          yield fresh unless fresh.empty?
-
-          count += fresh.size
-
-          break if count >= limit
-
-          # Even with long polling an occasional empty batch is possible while
-          # messages remain, so only give up after several consecutive batches
-          # that yielded no new messages.
-          if fresh.empty?
-            empty_batches += 1
-            break if empty_batches >= RECEIVE_BATCHES_MAX_EMPTY_BATCHES
-          else
-            empty_batches = 0
-          end
-        end
-
-        count
-      end
-
       # Lists queues and prints their attributes as a table
       #
       # @param urls [Array<String>] the queue URLs
@@ -662,6 +577,91 @@ module Shoryuken
 
       private
 
+      # Receives messages from a queue up to a limit, yielding each non-empty batch as it
+      # arrives
+      #
+      # @param url [String] the queue URL
+      # @param limit [Integer, Float] maximum messages to receive
+      # @yield [Array<Aws::SQS::Types::Message>] one non-empty receive batch
+      # @return [Integer] the number of messages received
+      def receive_batches(url, limit)
+        count = 0
+        empty_batches = 0
+        # A caller that collects every batch and deletes them only after this method
+        # returns (so a failed dump/mv deletes nothing) removes nothing from the queue
+        # during the drain. Two consequences:
+        #
+        #   1. A large drain can outlast the queue's visibility timeout, at
+        #      which point already-received messages become visible again and
+        #      are handed back on a later receive. `seen` maps message id to
+        #      the first yielded message so those re-reads are not yielded,
+        #      counted, or dumped/moved twice - but the newest receipt handle
+        #      is copied onto that message, because SQS only honors the most
+        #      recently received handle for deletion (an older one can report
+        #      success yet leave the message in the queue).
+        #   2. Because messages stay in flight until the caller deletes them,
+        #      a queue larger than SQS's in-flight limit (~120k messages,
+        #      standard and FIFO) cannot be drained in a single pass: once
+        #      the limit is reached receive returns empty and the drain stops.
+        #      No message is lost - re-run dump/mv to drain the remainder.
+        #
+        # A caller that deletes each batch before the next receive (a FIFO source) sees
+        # neither: SQS holds a message group back while its earlier messages are in
+        # flight, which is exactly what makes that caller drain a group past one receive.
+        seen = {}
+        batch_size = limit > 10 ? 10 : limit
+
+        loop do
+          n = limit - count
+          batch_size = n if n < batch_size
+
+          messages = sqs.receive_message(
+            queue_url: url,
+            max_number_of_messages: batch_size,
+            # Long poll: short polling (the default wait_time_seconds: 0)
+            # samples only a subset of SQS hosts and routinely returns an empty
+            # batch even when the queue still has messages, which made dump/mv
+            # stop early and miss messages on real (distributed) SQS.
+            wait_time_seconds: RECEIVE_BATCHES_WAIT_SECONDS,
+            attribute_names: ['All'],
+            message_attribute_names: ['All']
+          ).messages || []
+
+          # Split first-time messages from re-reads (same id handed back after
+          # the visibility timeout lapsed). A batch of only re-reads counts as
+          # empty so the drain still terminates.
+          fresh = []
+          messages.each do |message|
+            if (previous = seen[message.message_id])
+              # Keep the newest receipt handle on the already-yielded message
+              # so the caller's batch_delete targets a handle SQS still accepts.
+              previous.receipt_handle = message.receipt_handle
+            else
+              seen[message.message_id] = message
+              fresh << message
+            end
+          end
+
+          yield fresh unless fresh.empty?
+
+          count += fresh.size
+
+          break if count >= limit
+
+          # Even with long polling an occasional empty batch is possible while
+          # messages remain, so only give up after several consecutive batches
+          # that yielded no new messages.
+          if fresh.empty?
+            empty_batches += 1
+            break if empty_batches >= RECEIVE_BATCHES_MAX_EMPTY_BATCHES
+          else
+            empty_batches = 0
+          end
+        end
+
+        count
+      end
+
       # Yields the messages to take from a queue as one or more rounds: one round per receive
       # when the caller deletes between the rounds, else one round with everything the drain
       # collected
@@ -669,7 +669,7 @@ module Shoryuken
       # @param url [String] the queue URL
       # @param limit [Integer, Float] maximum messages to take
       # @param rounds [Boolean] whether each receive is its own round
-      # @yieldparam messages [Array<Aws::SQS::Types::Message>] one round's messages, never empty
+      # @yield [Array<Aws::SQS::Types::Message>] one round's messages, never empty
       # @return [void]
       def each_round(url, limit, rounds, &block)
         return receive_batches(url, limit, &block) if rounds
