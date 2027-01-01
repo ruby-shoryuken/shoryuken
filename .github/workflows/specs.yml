@@ -1,10 +1,17 @@
 name: Specs
 on:
   push:
+    branches: [main]
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
 permissions:
   contents: read
+
+# A newer push to a PR cancels its older run; runs on main have a unique group and are never cancelled
+concurrency:
+  group: specs-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   # Docs-only changes skip the jobs below; CI Success still reports success
   changes:
@@ -17,7 +24,7 @@ jobs:
     if: (needs.changes.outputs.code == 'true') && github.event.pull_request.draft != true
     strategy:
       matrix:
-        ruby: ['3.3', '3.4', '4.0', '4.1.0-preview1']
+        ruby: ['3.3', '3.4', '4.0', '4.1']
     # Ruby previews are informational and must not block merging
     continue-on-error: ${{ contains(matrix.ruby, 'preview') }}
     runs-on: ubuntu-latest
@@ -30,7 +37,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+      - uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b # v1.353.0
         with:
           ruby-version: ${{ matrix.ruby }}
           bundler-cache: true
@@ -56,6 +63,8 @@ jobs:
           WATCHDOG_PID=$!
           wait $SPEC_PID
           EXIT_CODE=$?
+          # Stop the watchdog's sleep too: as an orphan it keeps the step open 5 s longer
+          pkill -P $WATCHDOG_PID 2>/dev/null || true
           kill $WATCHDOG_PID 2>/dev/null || true
           exit $EXIT_CODE
 
@@ -65,7 +74,7 @@ jobs:
     if: (needs.changes.outputs.code == 'true') && github.event.pull_request.draft != true
     strategy:
       matrix:
-        ruby: ['3.3', '3.4', '4.0', '4.1.0-preview1']
+        ruby: ['3.3', '3.4', '4.0', '4.1']
     continue-on-error: ${{ contains(matrix.ruby, 'preview') }}
     runs-on: ubuntu-latest
     # Integration specs take ~12-14 minutes (208 specs, each in its own process) and longer on
@@ -91,10 +100,22 @@ jobs:
           done
           '
 
-      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+      - uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b # v1.353.0
         with:
           ruby-version: ${{ matrix.ruby }}
           bundler-cache: true
+
+      # The scenarios with their own Gemfile install into their own vendor/bundle. Native gems are
+      # tied to the Ruby and the OS, so both are in the key.
+      - name: Get the Ruby and OS for the scenario bundles cache
+        id: scenarios
+        run: echo "env=$ImageOS-$(ruby -e 'print "#{RUBY_VERSION}-#{RUBY_REVISION[0, 10]}"')" >> "$GITHUB_OUTPUT"
+
+      - name: Cache scenario bundles
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: spec/integration/**/vendor/bundle
+          key: scenarios-${{ runner.arch }}-${{ steps.scenarios.outputs.env }}-${{ hashFiles('spec/integration/**/Gemfile', 'shoryuken.gemspec') }}
 
       - name: Run integration specs
         timeout-minutes: 20

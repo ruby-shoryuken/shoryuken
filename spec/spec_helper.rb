@@ -93,7 +93,20 @@ if Signal.list.key?('USR1')
   end
 end
 
+# Makes Process.clock_gettime(Process::CLOCK_MONOTONIC) return what the block gives, so examples can advance the
+# monotonic clock by hand; other clocks keep their real value.
+module MonotonicClockHelper
+  def stub_monotonic_clock
+    real = Process.method(:clock_gettime)
+    allow(Process).to receive(:clock_gettime) do |clock_id, *args|
+      clock_id == Process::CLOCK_MONOTONIC ? yield : real.call(clock_id, *args)
+    end
+  end
+end
+
 RSpec.configure do |config|
+  config.include MonotonicClockHelper
+
   config.before do
     Shoryuken::Client.class_variable_set :@@queues, {}
 
@@ -138,6 +151,7 @@ RSpec.configure do |config|
     Shoryuken.sqs_client_receive_message_opts.clear
 
     Shoryuken.cache_visibility_timeout = false
+    Shoryuken.enable_reloading = false
 
     allow(Shoryuken).to receive(:active_job?).and_return(false)
   end

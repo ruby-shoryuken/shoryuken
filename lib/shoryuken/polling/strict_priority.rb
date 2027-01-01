@@ -19,7 +19,7 @@ module Shoryuken
 
         # Pause status of the queues, default to past time (unpaused)
         @paused_until = queues
-                        .each_with_object({}) { |queue, h| h[queue] = Time.at(0) }
+                        .each_with_object({}) { |queue, h| h[queue] = NOT_PAUSED }
 
         @delay = delay
         # next_queue/messages_found run on the dispatch thread while
@@ -76,7 +76,7 @@ module Shoryuken
         @mutex.synchronize do
           if queue_paused?(queue)
             logger.debug "Unpausing #{queue}"
-            @paused_until[queue] = Time.at(0)
+            @paused_until[queue] = NOT_PAUSED
           end
         end
       end
@@ -104,7 +104,7 @@ module Shoryuken
       # @return [Boolean] true if queues were unpaused
       def queues_unpaused_since?
         last = @last_unpause_check
-        now = @last_unpause_check = Time.now
+        now = @last_unpause_check = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 
         last && @paused_until.values.any? { |t| t > last && t <= now }
       end
@@ -121,7 +121,7 @@ module Shoryuken
       # @param queue [String] the queue name
       # @return [Boolean] true if the queue is paused
       def queue_paused?(queue)
-        @paused_until[queue] > Time.now
+        @paused_until[queue] > Process.clock_gettime(Process::CLOCK_MONOTONIC)
       end
 
       # Pauses a queue for the configured delay time
@@ -131,7 +131,7 @@ module Shoryuken
       def pause(queue)
         return unless delay > 0
 
-        @paused_until[queue] = Time.now + delay
+        @paused_until[queue] = Process.clock_gettime(Process::CLOCK_MONOTONIC) + delay
         logger.debug "Paused #{queue}"
       end
     end
