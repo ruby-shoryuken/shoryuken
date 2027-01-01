@@ -5,7 +5,7 @@
   - When the command deletes from the source it now works in rounds: receive, send or write, delete,
     receive again, until a round finds no message or `--number` is reached, so one run drains a group
   - A round in which a send, a write or a delete failed is the last one, so a kept message is not taken
-    again in the same run and later messages of its group do not overtake it
+    again in the same run and no later round overtakes it
   - A `dump` that stops after a completed round keeps the lines of the rounds it saved and cuts the
     unfinished round; the messages it did not delete stay in the queue
   - `--delete=false` cannot drain a FIFO queue: both commands now print one line after the summary

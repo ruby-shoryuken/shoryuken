@@ -504,8 +504,8 @@ module Shoryuken
             error = round[:error]
             delete_error = round[:delete_error]
 
-            # A kept message must not be taken again in this run and later messages of its
-            # group must not overtake it, so a round with a failure is the last one
+            # A kept message must not be taken again in this run and no later round may
+            # overtake it, so a round with a failure is the last one
             break if error || delete_error || !(round[:rejected].empty? && round[:not_deleted].empty?)
           end
         rescue *request_errors => e
