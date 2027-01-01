@@ -312,7 +312,7 @@ module Shoryuken
     # Validates that all configured queues exist in SQS
     #
     # @return [void]
-    # @raise [ArgumentError] if any queues do not exist
+    # @raise [Errors::QueueNotFoundError] if any queues do not exist
     def validate_queues
       return Shoryuken.logger.warn { 'No queues supplied' } if Shoryuken.ungrouped_queues.empty?
 
@@ -335,7 +335,9 @@ module Shoryuken
         It's also possible that you don't have permission to access the specified queues.
       MSG
 
-      raise Errors::QueueNotFoundError, error_msg
+      error = Errors::QueueNotFoundError.new(error_msg)
+      error.wrong_setting = true
+      raise error
     end
 
     # Warns when the worker threads of all groups outnumber the connections of the ActiveRecord pool, as jobs that use

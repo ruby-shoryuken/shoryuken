@@ -58,6 +58,12 @@ RSpec.describe Shoryuken::Options do
     end
   end
 
+  describe '#options' do
+    it 'defaults the shutdown timeout to 25 seconds' do
+      expect(described_class.new.options[:timeout]).to eq(25)
+    end
+  end
+
   describe '.add_group adds queues and optional delay' do
     before do
       Shoryuken.groups.clear
@@ -916,6 +922,20 @@ RSpec.describe Shoryuken::Options do
       specify 'the group answers under the Symbol name too' do
         expect(Shoryuken.polling_strategy(:default)).to eq Shoryuken::Polling::StrictPriority
       end
+    end
+  end
+
+  describe '#enable_reloading?' do
+    let(:options) { described_class.new }
+
+    it 'returns false by default' do
+      expect(options.enable_reloading?).to be(false)
+    end
+
+    it 'returns true when the writer sets the option' do
+      options.enable_reloading = true
+
+      expect(options.enable_reloading?).to be(true)
     end
   end
 end

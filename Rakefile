@@ -19,7 +19,14 @@ end
 
 desc 'Open Shoryuken pry console'
 task :console do
-  require 'pry'
+  begin
+    require 'pry'
+  rescue LoadError => e
+    raise unless e.path == 'pry'
+
+    abort 'The console task requires the pry gem, which is not installed.'
+  end
+
   require 'shoryuken'
 
   config_file = File.join File.expand_path(__dir__), 'shoryuken.yml'
