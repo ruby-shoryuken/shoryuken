@@ -50,8 +50,9 @@
   - `[FAIL] Shoryuken.default_worker_options.auto_delte is not a known worker option` for an unknown key
   - Both commands now exit 1 for a configuration that passed `check` and booted before, and
     `Shoryuken::EnvironmentLoader.load_for_rails_console` raises `Shoryuken::Errors::InvalidConfigurationError`
-  - `shoryuken start -d` exits 1 without `-r`; with `-r` the daemon logs the `[FAIL]` line to its logfile and
-    stops while the launching command exits 0, as for other errors in required files
+  - `shoryuken start -d` exits 1 without `-r` or `require` in the config file; with either the daemon logs the
+    `[FAIL]` line to its logfile and stops while the launching command exits 0, as for other errors in required
+    files
   - keys written after the CLI has booted, or in a process that runs neither `check` nor `start`, are not checked
 
 - Breaking: `Shoryuken.enable_reloading` was replaced with the `Shoryuken.enable_reloading?` reader
@@ -107,8 +108,9 @@
     for a known Symbol key
   - Both commands now exit 1 for a configuration that passed `check` and booted before, and
     `Shoryuken::EnvironmentLoader.load_for_rails_console` raises `Shoryuken::Errors::InvalidConfigurationError`
-  - `shoryuken start -d` exits 1 without `-r`; with `-r` the daemon logs the `[FAIL]` line to its logfile and
-    stops while the launching command exits 0, as for other errors in required files
+  - `shoryuken start -d` exits 1 without `-r` or `require` in the config file; with either the daemon logs the
+    `[FAIL]` line to its logfile and stops while the launching command exits 0, as for other errors in required
+    files
   - keys written after the CLI has booted, or in a process that runs neither `check` nor `start`, are not checked
 
 - Fix: `shoryuken check` rejects a `polling_strategy` that is not a polling strategy, including one inherited
