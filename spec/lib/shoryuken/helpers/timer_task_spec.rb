@@ -511,6 +511,31 @@ RSpec.describe Shoryuken::Helpers::TimerTask do
       expect(killer.value).to be(true)
     end
 
+    it 'returns without raising when the run in progress ends the timer thread with an error' do
+      release = ::Queue.new
+      started = ::Queue.new
+
+      timer = described_class.new(execution_interval: 0.01) do
+        Thread.current.report_on_exception = false
+        started << true
+        release.pop
+        raise NotImplementedError, 'boom'
+      end
+      timer.execute
+      expect(started.pop(timeout: 1)).to be(true)
+
+      killer = Thread.new { timer.kill }
+      wait_until { killer.status == 'sleep' || !killer.alive? }
+      expect(killer).to be_alive
+
+      # A waiting #kill must not re-raise the error that ends the timer thread:
+      # the caller is a worker ending its job, and a raise there would fail a
+      # good job and skip its delete.
+      release << true
+      expect(killer.join(1)).to eq(killer)
+      expect(killer.value).to be(true)
+    end
+
     it 'returns after an error ended the timer thread' do
       started = ::Queue.new
       threads_before = Thread.list

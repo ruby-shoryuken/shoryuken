@@ -82,7 +82,7 @@ class ExtensionAtJobEndWorker
 
   shoryuken_options queue: DONE_QUEUE, auto_visibility_timeout: true, auto_delete: true
 
-  def perform(sqs_msg, _body)
+  def perform(_sqs_msg, _body)
     DT[:worker_threads] << [DONE_QUEUE, Thread.current]
     extension_started(DONE_QUEUE).pop(timeout: 10)
     record(DONE_QUEUE, :performed)
@@ -94,7 +94,7 @@ class ExtensionAtJobEndRetryWorker
 
   shoryuken_options queue: RETRY_QUEUE, auto_visibility_timeout: true, auto_delete: true, retry_intervals: [12]
 
-  def perform(sqs_msg, _body)
+  def perform(_sqs_msg, _body)
     DT[:worker_threads] << [RETRY_QUEUE, Thread.current]
     extension_started(RETRY_QUEUE).pop(timeout: 10)
     record(RETRY_QUEUE, :performed)
