@@ -14,7 +14,7 @@ queue_name = "#{DT.uuid}.fifo"
 create_fifo_queue(queue_name)
 
 module StopOnce
-  def stopping?
+  def stopping?(_job = nil)
     return false unless DT[:stops].empty?
 
     DT[:stops] << true

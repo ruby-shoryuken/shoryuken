@@ -19,6 +19,15 @@ RSpec.describe ActiveJob::QueueAdapters::ShoryukenAdapter do
     end
   end
 
+  describe '#stopping?' do
+    it 'accepts the job, which Rails 8.2 passes' do
+      launcher = instance_double(Shoryuken::Launcher, stopping?: true)
+      allow(Shoryuken::Runner.instance).to receive(:launcher).and_return(launcher)
+
+      expect(described_class.new.stopping?(job)).to be(true)
+    end
+  end
+
   describe '.instance' do
     it 'returns the same instance (singleton pattern)' do
       instance1 = described_class.instance

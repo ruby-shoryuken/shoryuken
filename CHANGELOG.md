@@ -1,5 +1,8 @@
 ## [Unreleased]
 
+- Fix: `ActiveJob::Continuable` jobs work with Rails 8.2, which passes the job to the adapter's `stopping?`
+  - Every checkpoint raised `ArgumentError`, so jobs were enqueued again or failed
+
 - Fix: the `:utilization_update` payload carries a `sequence_number` that orders its busy count against the
   group's other events
   - Two workers of one group that finish together could deliver their events in the wrong order, so a listener
