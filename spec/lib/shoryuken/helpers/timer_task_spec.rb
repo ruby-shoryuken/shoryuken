@@ -550,7 +550,50 @@ RSpec.describe Shoryuken::Helpers::TimerTask do
       wait_until { !timer_thread.alive? }
       expect(timer_thread).not_to be_alive
 
+      # The wake-up of #kill must tolerate the thread already being gone: a dead
+      # thread raises on Thread#wakeup, and #kill runs in a job's ensure.
       expect(timer.kill).to be(true)
+    end
+
+    it 'does not wake a block that is running' do
+      started = ::Queue.new
+      ran_for = nil
+
+      timer = described_class.new(execution_interval: 0.01) do
+        started << true
+        began = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        sleep(0.3)
+        ran_for = Process.clock_gettime(Process::CLOCK_MONOTONIC) - began
+      end
+      timer.execute
+      expect(started.pop(timeout: 1)).to be(true)
+
+      # A #kill that lands during the run waits for it, so it must not also wake
+      # the block: a wake-up would end its sleep early, and a task call is never
+      # cut off. The block is held here with sleep, the way the SDK holds one.
+      killer = Thread.new { timer.kill }
+      expect(killer.join(2)).to eq(killer)
+      expect(killer.value).to be(true)
+      expect(ran_for).to be_within(0.05).of(0.3)
+    end
+
+    it 'sleeps on after a wake-up that was not a stop' do
+      threads_before = Thread.list
+      runs = 0
+
+      timer = described_class.new(execution_interval: 30) { runs += 1 }
+      timer.execute
+      timer_thread = (Thread.list - threads_before).first
+      wait_until { timer_thread.status == 'sleep' }
+
+      # What a wake-up that was not meant as a stop looks like: the thread wakes
+      # with @killed not set. The loop checks @killed again before it runs, so the
+      # tick still waits for its interval.
+      timer_thread.wakeup
+      sleep(0.2)
+      expect(runs).to eq(0)
+
+      timer.kill
     end
   end
 end

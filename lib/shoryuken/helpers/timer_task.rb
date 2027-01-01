@@ -59,7 +59,15 @@ module Shoryuken
           # Under the mutex, so the wake-up cannot fall between the timer's last
           # @killed check and its sleep. A timer that is running its block is not
           # woken: #kill waits for that run instead of cutting it off.
-          @thread.wakeup if first && !@executing && @thread&.alive?
+          if first && !@executing
+            begin
+              @thread&.wakeup
+            rescue ThreadError
+              # The block can end the timer thread between the last check and this
+              # call. A dead thread has nothing to wake, and #kill runs in a job's
+              # ensure: raising here would fail a job that went well.
+            end
+          end
         end
 
         # The wait may not hold the mutex: the block being waited for clears
@@ -73,8 +81,10 @@ module Shoryuken
 
       # Waits for the next tick and claims it, or ends the loop when the task was killed
       #
-      # The wait is Mutex#sleep, paired with the Thread#wakeup of #kill: it needs no object of its
-      # own, and a wake-up that arrives before the sleep is applied to it on every engine.
+      # The wait is Mutex#sleep, paired with the Thread#wakeup of #kill, so it needs no object of
+      # its own. A wake-up sent before the sleep is lost on every engine, so safety comes from
+      # @killed: #kill sets it under this mutex and the loop re-checks it under the same mutex
+      # before every sleep, so no stop can fall between a check and a sleep.
       #
       # @return [Boolean] true when the tick may run, false when the loop must end
       def begin_execution

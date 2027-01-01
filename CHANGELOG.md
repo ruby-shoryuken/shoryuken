@@ -2,8 +2,8 @@
 
 - Fix: the end of a job no longer cuts off a visibility extension in progress
   - `TimerTask#kill` no longer kills the timer thread inside a task call: on Ruby before 4.1.0, killing a
-    thread waiting inside the AWS SDK's credentials refresh could leave every other SQS call of the process
-    asleep until the next refresh
+    thread waiting inside the AWS SDK's credentials refresh could leave the SQS calls already waiting on
+    that mutex asleep until the next refresh, while calls that start after it still go through
   - A job that ends while an extension is in progress now waits for it, so the extension is sent before the
     delete or the retry backoff
 
