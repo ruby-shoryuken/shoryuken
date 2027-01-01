@@ -691,6 +691,7 @@ module Shoryuken
       #   count and the :error or :delete_error of a request that failed
       def move_round(url_source, url_target, messages, moved, rejected)
         by_id = messages.to_h { |m| [m.message_id, m] }
+        round_moved = []
         round_rejected = []
         round_not_deleted = []
         error = nil
@@ -703,6 +704,7 @@ module Shoryuken
             accepted, refused = batch.map { |entry| by_id[entry[:id]] }.partition { |m| !failed_ids.include?(m.message_id) }
 
             moved.concat(accepted)
+            round_moved.concat(accepted)
             rejected.concat(refused)
             round_rejected.concat(refused)
             next unless options[:delete]
@@ -720,7 +722,9 @@ module Shoryuken
           error = e
         end
 
-        moved_ids = moved.to_set(&:message_id)
+        # Ids do not repeat across rounds (receive_batches hands each message once), so the
+        # round's own moved set answers this; the run's would make every round O(run)
+        moved_ids = round_moved.to_set(&:message_id)
         not_moved = messages.reject { |m| moved_ids.include?(m.message_id) }
         batch_release(url_source, not_moved) unless not_moved.empty?
 
