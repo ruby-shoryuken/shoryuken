@@ -584,6 +584,9 @@
   `shoryuken` no longer raises `NameError: uninitialized constant ActiveJob::QueueAdapters::ShoryukenAdapter`
   - `require 'shoryuken'` with ActiveJob loaded now autoloads both adapter classes instead of requiring their files
 
+- Fix: a backward system clock step no longer keeps an empty queue paused for the `delay` plus the size of the step
+  - `WeightedRoundRobin` and `StrictPriority` now time the pause with the monotonic clock, like the shutdown deadline
+
 ## [7.0.4] - 2026-09-23
 
 - Fix: `shoryuken sqs dump`/`mv` no longer stop early on real SQS (mensfeld)
