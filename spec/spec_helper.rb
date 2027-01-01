@@ -37,7 +37,8 @@ require 'shoryuken'
 require 'json'
 require 'securerandom'
 
-unless ENV['SIMPLECOV_DISABLED']
+# Coverage runs only on Ruby 4.1. The Gemfile does not install SimpleCov on other versions
+if RUBY_ENGINE == 'ruby' && RUBY_VERSION.start_with?('4.1.') && !ENV['SIMPLECOV_DISABLED']
   require 'simplecov'
   SimpleCov.start do
     skip '/spec/'
