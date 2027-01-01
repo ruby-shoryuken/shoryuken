@@ -21,17 +21,19 @@ class DataCollector
     LOCK = Monitor.new
     private_constant :LOCK
 
-    # The calls the scenarios make on a collected value; no other Array method is
-    # used on one.
-    APPENDS = %i[<< concat delete clear].freeze
+    # The calls the scenarios make on a collected value: the mutators, the dot
+    # reads, the index read and `-`. A comparison from the other side
+    # (`expected == DT[:x]`) reads the array through its own receiver and stays
+    # unlocked.
+    MUTATORS = %i[<< concat delete clear].freeze
     READS = %i[
-      [] all? any? compact count drop each each_cons empty? filter_map find first
-      flatten group_by include? inspect last map max reject reverse select size
-      sort sort_by sum to_a to_h transpose uniq
+      [] - all? any? compact count drop each each_cons empty? filter_map find
+      first flatten group_by include? inspect last map max reject reverse select
+      size sort sort_by sum to_a to_h to_s transpose uniq
     ].freeze
-    private_constant :APPENDS, :READS
+    private_constant :MUTATORS, :READS
 
-    (APPENDS + READS).each do |name|
+    (MUTATORS + READS).each do |name|
       define_method(name) do |*args, &block|
         LOCK.synchronize { super(*args, &block) }
       end
@@ -58,6 +60,8 @@ class DataCollector
       MUTEX.synchronize { data[key] }
     end
 
+    # The value is stored as given, so a key assigned here has no lock of its own;
+    # the scenarios that assign one do it from a single thread.
     def []=(key, value)
       MUTEX.synchronize { data[key] = value }
     end
