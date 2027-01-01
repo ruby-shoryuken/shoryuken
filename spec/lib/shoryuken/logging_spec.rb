@@ -285,4 +285,89 @@ RSpec.describe Shoryuken::Logging do
       expect(Shoryuken.logger).to be_a(Logger)
     end
   end
+
+  describe '.sanitize_log_text' do
+    it 'returns clean text unchanged' do
+      expect(described_class.sanitize_log_text('ActiveJob/TestJob')).to eq('ActiveJob/TestJob')
+    end
+
+    it 'returns a clean US-ASCII name as the same object' do
+      name = String.new('TestWorker').force_encoding(Encoding::US_ASCII)
+      expect(described_class.sanitize_log_text(name)).to be(name)
+    end
+
+    it 'escapes newline, carriage return and escape characters' do
+      expect(described_class.sanitize_log_text("a\nb\rc\ed")).to eq('a\\nb\\rc\\ed')
+    end
+
+    it 'escapes other C0 and DEL control characters' do
+      expect(described_class.sanitize_log_text("\x00")).to eq('\\x00')
+      expect(described_class.sanitize_log_text("\x01")).to eq('\\x01')
+      expect(described_class.sanitize_log_text("\x1F")).to eq('\\x1F')
+      expect(described_class.sanitize_log_text("\x7F")).to eq('\\x7F')
+    end
+
+    it 'escapes C1 control characters and line separators' do
+      expect(described_class.sanitize_log_text("\u0085\u009F\u2028\u2029")).to eq('\\u0085\\u009F\\u2028\\u2029')
+    end
+
+    it 'keeps non-ASCII text readable' do
+      expect(described_class.sanitize_log_text('Żółw-Job')).to eq('Żółw-Job')
+    end
+
+    it 'converts text in another encoding so it stays readable' do
+      latin1 = "caf\xe9 introuvable".dup.force_encoding(Encoding::ISO_8859_1)
+      expect(described_class.sanitize_log_text(latin1)).to eq('café introuvable')
+      shift_jis = "\x93\xfa\x96\x7b\x8c\xea".dup.force_encoding(Encoding::Shift_JIS)
+      expect(described_class.sanitize_log_text(shift_jis)).to eq('日本語')
+    end
+
+    it 'relabels binary text that holds UTF-8 bytes' do
+      expect(described_class.sanitize_log_text('Żółw'.b)).to eq('Żółw')
+    end
+
+    it 'relabels US-ASCII text that holds UTF-8 bytes' do
+      us_ascii = 'Żółw'.dup.force_encoding(Encoding::US_ASCII)
+      expect(described_class.sanitize_log_text(us_ascii)).to eq('Żółw')
+    end
+
+    it 'replaces bytes that cannot be converted' do
+      shift_jis = "a\xFFb".dup.force_encoding(Encoding::Shift_JIS)
+      expect(described_class.sanitize_log_text(shift_jis)).to eq('a?b')
+      windows = "a\x81b".dup.force_encoding(Encoding::Windows_1252)
+      expect(described_class.sanitize_log_text(windows)).to eq('a?b')
+    end
+
+    it 'replaces invalid bytes left by the conversion' do
+      cesu8 = "\xEF\xDF\xBD".dup.force_encoding(Encoding::CESU_8)
+      # Before 4.1 Ruby drops a byte here and leaves an invalid one; from 4.1 on the rest is a valid character
+      expect(described_class.sanitize_log_text(cesu8)).to eq('??').or eq("?\u07FD")
+    end
+
+    it 'replaces undecodable bytes when the encoding has no converter' do
+      utf7 = "caf\xe9".dup.force_encoding(Encoding::UTF_7)
+      expect(described_class.sanitize_log_text(utf7)).to eq('caf?')
+    end
+
+    it 'cuts text longer than 200 characters and marks the cut' do
+      expect(described_class.sanitize_log_text('x' * 300)).to eq("#{'x' * 200}...")
+    end
+
+    it 'does not cut text of exactly 200 characters' do
+      expect(described_class.sanitize_log_text('x' * 200)).to eq('x' * 200)
+    end
+
+    it 'does not split an escape sequence at the cut' do
+      expect(described_class.sanitize_log_text("\e" * 300)).to eq("#{'\\e' * 200}...")
+    end
+
+    it 'converts non-String values' do
+      expect(described_class.sanitize_log_text(nil)).to eq('')
+      expect(described_class.sanitize_log_text(42)).to eq('42')
+    end
+
+    it 'replaces invalid UTF-8 bytes instead of raising' do
+      expect(described_class.sanitize_log_text("job\xFFname")).to eq('job?name')
+    end
+  end
 end
