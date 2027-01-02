@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+- Fix: the first FIFO sends from several threads no longer raise `NotImplementedError` on JRuby
+  - Threads that sent FIFO messages at the same time could fail while racing to load `Digest::SHA256`,
+    used for content-based deduplication; the gem now requires `digest/sha2` up front
+
 - Fix: the end of a job no longer cuts off a visibility extension in progress
   - `TimerTask#kill` no longer kills the timer thread inside a task call: on Ruby before 4.1.0, killing a
     thread waiting inside the AWS SDK's credentials refresh could leave the SQS calls already waiting on
