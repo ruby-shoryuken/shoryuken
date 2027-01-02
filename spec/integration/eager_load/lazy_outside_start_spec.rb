@@ -40,8 +40,10 @@ begin
     require 'shoryuken'
 
     module Rails
-      def self.root
-        Pathname.new('#{dir}')
+      class << self
+        def root
+          Pathname.new('#{dir}')
+        end
       end
     end
 

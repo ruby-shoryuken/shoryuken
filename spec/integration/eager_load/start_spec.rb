@@ -23,24 +23,28 @@ def write_walk_boot(dir, queue, lazy_file)
       end
     end
 
+    # Records the constants under mod that are still autoloads, without loading anything
+    def lazy_constants(mod, out, path)
+      mod.constants(false).sort.each do |name|
+        if mod.autoload?(name, false)
+          out << "\#{path}::\#{name}"
+        else
+          value = mod.const_get(name, false)
+          if value.is_a?(Module) && value.name&.start_with?("\#{path}::")
+            lazy_constants(value, out, "\#{path}::\#{name}")
+          end
+        end
+      end
+      out
+    end
+
     # A loader for the application's own files: start must eager load only the gem's loader
     probe_loader = Zeitwerk::Loader.new
     probe_loader.push_dir('#{File.join(dir, 'app')}')
     probe_loader.setup
 
     Shoryuken.on(:startup) do
-      lazy = []
-      walk = lambda do |mod, path|
-        mod.constants(false).sort.each do |name|
-          if mod.autoload?(name, false)
-            lazy << "\#{path}::\#{name}"
-          else
-            value = mod.const_get(name, false)
-            walk.call(value, "\#{path}::\#{name}") if value.is_a?(Module) && value.name&.start_with?("\#{path}::")
-          end
-        end
-      end
-      walk.call(Shoryuken, 'Shoryuken')
+      lazy = lazy_constants(Shoryuken, [], 'Shoryuken')
       probe = Object.autoload?(:EagerLoadProbe) ? 'probe:lazy' : 'probe:loaded'
       File.write('#{lazy_file}', "\#{lazy.join(',')}|\#{probe}")
     end
@@ -66,7 +70,7 @@ with_queue_and_dir do |queue, dir|
   assert_equal(
     'Shoryuken::ActiveJob|probe:lazy',
     File.read(lazy_file),
-    "at :startup only Shoryuken::ActiveJob may still be an autoload, and the app loader must stay lazy"
+    'at :startup only Shoryuken::ActiveJob may still be an autoload, and the app loader must stay lazy'
   )
   assert_equal(0, queue_size(queue), 'the message must be processed and deleted')
 end

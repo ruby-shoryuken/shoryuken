@@ -43,20 +43,23 @@ def write_rails_app(dir, lazy_file)
   RUBY
 
   File.write(File.join(dir, 'config', 'initializers', 'lazy_walk.rb'), <<~RUBY)
-    Shoryuken.on(:startup) do
-      lazy = []
-      walk = lambda do |mod, path|
-        mod.constants(false).sort.each do |name|
-          if mod.autoload?(name, false)
-            lazy << "\#{path}::\#{name}"
-          else
-            value = mod.const_get(name, false)
-            walk.call(value, "\#{path}::\#{name}") if value.is_a?(Module) && value.name&.start_with?("\#{path}::")
+    # Records the constants under mod that are still autoloads, without loading anything
+    def lazy_constants(mod, out, path)
+      mod.constants(false).sort.each do |name|
+        if mod.autoload?(name, false)
+          out << "\#{path}::\#{name}"
+        else
+          value = mod.const_get(name, false)
+          if value.is_a?(Module) && value.name&.start_with?("\#{path}::")
+            lazy_constants(value, out, "\#{path}::\#{name}")
           end
         end
       end
-      walk.call(Shoryuken, 'Shoryuken')
-      File.write('#{lazy_file}', lazy.join(','))
+      out
+    end
+
+    Shoryuken.on(:startup) do
+      File.write('#{lazy_file}', lazy_constants(Shoryuken, [], 'Shoryuken').join(','))
     end
   RUBY
 
