@@ -4,6 +4,13 @@
   - Threads that sent FIFO messages at the same time could fail while racing to load `Digest::SHA256`,
     used for content-based deduplication; the gem now requires `digest/sha2` up front
 
+- Fix: signals that arrive together on JRuby are no longer lost, and the process can no longer hang after `USR1`
+  - The runner wrote each signal name to its signal pipe with `IO#puts`, which on JRuby writes the name and the
+    newline separately while each signal runs on its own thread: two signals arriving together corrupted each
+    other's line and both were then ignored, for example a `TTIN` sent as the graceful stop of a `USR1` ended
+    could leave the process hanging
+  - Each name and its newline now go out as one string in one `IO#write`, which keeps a line whole
+
 - Fix: the end of a job no longer cuts off a visibility extension in progress
   - `TimerTask#kill` no longer kills the timer thread inside a task call: on Ruby before 4.1.0, killing a
     thread waiting inside the AWS SDK's credentials refresh could leave the SQS calls already waiting on
