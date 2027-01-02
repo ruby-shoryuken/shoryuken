@@ -71,7 +71,7 @@ module Shoryuken
       @stop_new_dispatching.make_true
 
       # If the dispatch loop never ran (e.g. a stop arrives before the start
-      # Future is scheduled, or in an embedded host whose executor is
+      # thread runs, or in an embedded host whose executor is
       # saturated), there is no loop to observe the flag and close the release
       # signal, so await_dispatching_in_progress would block forever. Close it
       # here in that case. Queue#close is idempotent, so a dispatch_loop that
