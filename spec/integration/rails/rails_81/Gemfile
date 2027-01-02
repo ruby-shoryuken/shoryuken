@@ -4,4 +4,6 @@ gemspec path: '../../../../'
 
 gem 'activejob', '~> 8.1.0'
 gem 'rails', '~> 8.1.0'
-gem 'sqlite3'
+# sqlite3 does not build on JRuby (sparklemotion/sqlite3-ruby#655): use the JDBC adapter there
+gem 'sqlite3', platforms: %i[ruby windows]
+gem 'activerecord-jdbcsqlite3-adapter', '81.0.pre1', platforms: :jruby
