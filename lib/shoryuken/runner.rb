@@ -54,8 +54,6 @@ module Shoryuken
 
       restore_signal_traps
 
-      initialize_concurrent_logger
-
       @launcher = Shoryuken::Launcher.new
 
       begin
@@ -118,17 +116,6 @@ module Shoryuken
       location = handler.source_location if handler.respond_to?(:source_location)
 
       location ? "by #{location.join(':')}" : "with #{handler.inspect}"
-    end
-
-    # Initializes the Concurrent Ruby logger
-    #
-    # @return [void]
-    def initialize_concurrent_logger
-      return unless Shoryuken.logger
-
-      Concurrent.global_logger = lambda do |level, progname, msg = nil, &block|
-        Shoryuken.logger.log(level, msg, progname, &block)
-      end
     end
 
     # Daemonizes the process
