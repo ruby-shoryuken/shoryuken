@@ -40,6 +40,11 @@ module Shoryuken
     class BaseStrategy
       include Util
 
+      # Pause deadline meaning "not paused". The built-in strategies pause with the monotonic clock, whose start point
+      # is unspecified, so this is a value that is always in the past on it; 0 would not be guaranteed to be.
+      NOT_PAUSED = -Float::INFINITY
+      private_constant :NOT_PAUSED
+
       # Returns the next queue to poll for messages.
       #
       # This method should return a QueueConfiguration object representing the next queue that should be polled for messages,

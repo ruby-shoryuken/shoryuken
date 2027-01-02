@@ -17,6 +17,12 @@ RSpec.describe Shoryuken::Contracts::Worker do
     expect(errors(queue: 'default', auto_delete: true)).to be_empty
   end
 
+  it 'knows the keys of the worker options Shoryuken reads' do
+    expect(described_class.known_key?('auto_delete')).to be(true)
+    expect(described_class.known_key?(:auto_delete)).to be(true)
+    expect(described_class.known_key?('auto_delte')).to be(false)
+  end
+
   it 'reports each unknown key' do
     expect(errors('queue' => 'default', 'auto_delte' => true, 'sqs' => {})).to eq(
       auto_delte: 'is not a known worker option',

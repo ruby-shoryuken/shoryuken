@@ -938,4 +938,40 @@ RSpec.describe Shoryuken::Options do
       expect(options.enable_reloading?).to be(true)
     end
   end
+
+  describe '#thread_priority' do
+    let(:options) { described_class.new }
+
+    it 'returns -1 by default' do
+      expect(options.thread_priority).to eq(-1)
+    end
+
+    it 'returns the value the writer set' do
+      options.thread_priority = 2
+
+      expect(options.thread_priority).to eq(2)
+    end
+
+    it 'returns a value written to the options after a read' do
+      options.thread_priority
+
+      options.options[:thread_priority] = 0
+
+      expect(options.thread_priority).to eq(0)
+    end
+
+    it 'fails the contract for a value that is not an Integer' do
+      options.thread_priority = 'high'
+
+      expect { Shoryuken::Contracts::Options.new.validate!(options.options) }
+        .to raise_error(Shoryuken::Errors::InvalidConfigurationError, 'thread_priority needs to be an Integer')
+    end
+
+    it 'fails the contract for nil' do
+      options.thread_priority = nil
+
+      expect { Shoryuken::Contracts::Options.new.validate!(options.options) }
+        .to raise_error(Shoryuken::Errors::InvalidConfigurationError, 'thread_priority needs to be an Integer')
+    end
+  end
 end
