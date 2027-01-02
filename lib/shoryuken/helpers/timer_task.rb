@@ -23,6 +23,9 @@ module Shoryuken
         @thread = nil
         @running = false
         @killed = false
+        @executing = false
+        # Created by #kill, and only when a caller has to wait for a run in progress
+        @finished = nil
       end
 
       # Starts the timer task execution
@@ -38,29 +41,64 @@ module Shoryuken
         self
       end
 
-      # Stops and kills the timer task
+      # Stops the timer task. A timer that is waiting for its next run ends at once. A run already in progress is never
+      # interrupted: #kill waits for it to finish, so a task call is never cut off. A #kill from inside the task block
+      # does not wait for itself.
       #
-      # @return [Boolean] true if killed, false if already killed
+      # @return [Boolean] true on the first call, false on any later call
       def kill
-        thread_to_kill = nil
+        first = nil
+        wait = false
 
         @mutex.synchronize do
-          return false if @killed
-
+          first = !@killed
           @killed = true
           @running = false
-          thread_to_kill = @thread
+          wait = @executing && Thread.current != @thread
+          @finished ||= ::Queue.new if wait
+          # Under the mutex, so the wake-up cannot fall between the timer's last
+          # @killed check and its sleep. A timer that is running its block is not
+          # woken: #kill waits for that run instead of cutting it off.
+          if first && !@executing
+            begin
+              @thread&.wakeup
+            rescue ThreadError
+              # The block can end the timer thread between the last check and this
+              # call. A dead thread has nothing to wake, and #kill runs in a job's
+              # ensure: raising here would fail a job that went well.
+            end
+          end
         end
 
-        # Kill the thread AFTER releasing the mutex. The timer loop's ensure
-        # block calls @mutex.synchronize to clear @running; killing the thread
-        # while holding that mutex deadlocks on Ruby 3.2, where Thread#kill
-        # yields the GVL to the killed thread for cleanup before returning.
-        thread_to_kill&.kill if thread_to_kill&.alive?
-        true
+        # The wait may not hold the mutex: the block being waited for clears
+        # @executing under that same mutex, and a #kill caller can be force-killed
+        # by the worker pool while it waits.
+        @finished.pop if wait
+        first
       end
 
       private
+
+      # Waits for the next tick and claims it, or ends the loop when the task was killed
+      #
+      # The wait is Mutex#sleep, paired with the Thread#wakeup of #kill, so it needs no object of
+      # its own. A wake-up sent before the sleep is lost on every engine, so safety comes from
+      # @killed: #kill sets it under this mutex and the loop re-checks it under the same mutex
+      # before every sleep, so no stop can fall between a check and a sleep.
+      #
+      # @return [Boolean] true when the tick may run, false when the loop must end
+      def begin_execution
+        @mutex.synchronize do
+          deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + @execution_interval
+          until @killed
+            left = deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
+            break if left <= 0
+
+            @mutex.sleep(left)
+          end
+          @executing = !@killed
+        end
+      end
 
       # Runs the timer loop in a separate thread
       #
@@ -76,10 +114,7 @@ module Shoryuken
         # processed). Reset to normal priority.
         Thread.current.priority = 0
 
-        until @killed
-          sleep(@execution_interval)
-          break if @killed
-
+        while begin_execution
           begin
             @task.call
           rescue => e
@@ -87,12 +122,16 @@ module Shoryuken
             # This matches the behavior of Concurrent::TimerTask
             warn "TimerTask execution error: #{e.message}"
             warn e.backtrace.join("\n") if e.backtrace
+          ensure
+            @mutex.synchronize { @executing = false }
           end
         end
       ensure
-        # No @mutex here: #kill may kill this thread while it waits for the lock, and a thread killed while waiting on
-        # a Mutex can consume the unlock wakeup and leave the other waiters (concurrent #kill callers) asleep forever.
         @running = false
+        # Closing releases every #kill caller waiting for a run in progress. It
+        # must run even when the loop ends through an exception, and it needs no
+        # mutex: Queue#close is thread-safe on its own.
+        @finished&.close
       end
     end
   end

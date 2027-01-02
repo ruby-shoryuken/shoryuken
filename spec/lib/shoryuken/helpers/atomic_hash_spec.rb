@@ -143,20 +143,22 @@ RSpec.describe Shoryuken::Helpers::AtomicHash do
       # Pre-populate hash
       100.times { |i| hash["key_#{i}"] = "value_#{i}" }
 
-      read_results = []
       threads = []
 
       # 10 threads, each reading 100 times
+      # Each thread returns its own results: Array#<< is not thread-safe on JRuby
       10.times do
         threads << Thread.new do
+          local_results = []
           100.times do |i|
             key = "key_#{i % 100}"
-            read_results << hash[key]
+            local_results << hash[key]
           end
+          local_results
         end
       end
 
-      threads.each(&:join)
+      read_results = threads.flat_map(&:value)
 
       # All reads should succeed
       expect(read_results.size).to eq(1000)
@@ -203,8 +205,7 @@ RSpec.describe Shoryuken::Helpers::AtomicHash do
 
     it 'provides thread-safe key enumeration' do
       hash = described_class.new
-      threads = []
-      keys_snapshots = []
+      readers = []
 
       # Writer thread
       writer = Thread.new do
@@ -212,15 +213,19 @@ RSpec.describe Shoryuken::Helpers::AtomicHash do
       end
 
       # Reader threads taking snapshots of keys
+      # Each thread returns its own snapshots: Array#<< is not thread-safe on JRuby
       5.times do
-        threads << Thread.new do
+        readers << Thread.new do
+          local_snapshots = []
           20.times do
-            keys_snapshots << hash.keys.dup
+            local_snapshots << hash.keys.dup
           end
+          local_snapshots
         end
       end
 
-      [writer, *threads].each(&:join)
+      writer.join
+      keys_snapshots = readers.flat_map(&:value)
 
       # All snapshots should be valid arrays
       keys_snapshots.each do |snapshot|

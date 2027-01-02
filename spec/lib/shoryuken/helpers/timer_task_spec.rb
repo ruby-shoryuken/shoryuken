@@ -167,19 +167,6 @@ RSpec.describe Shoryuken::Helpers::TimerTask do
       expect(timer_threads.first.join(1)).to eq(timer_threads.first)
     end
 
-    it 'kills the thread if alive' do
-      thread = nil
-      timer = described_class.new(execution_interval: 0.01) do
-        thread = Thread.current
-        sleep
-      end
-      timer.execute
-      sleep(0.05)
-      timer.kill
-      sleep(0.01) # Give time for thread to be killed
-      expect(thread.alive?).to be false
-    end
-
     it 'is safe to call multiple times' do
       timer_task.execute
       expect { timer_task.kill }.not_to raise_error
@@ -384,27 +371,6 @@ RSpec.describe Shoryuken::Helpers::TimerTask do
       expect(true_count).to eq(1)
       expect(false_count).to eq(4)
     end
-
-    it 'does not strand concurrent kill callers when the timer thread is killed during shutdown' do
-      timer = described_class.new(execution_interval: 0.01) {}
-      timer.execute
-      timer_thread = timer.instance_variable_get(:@thread)
-      mutex = timer.instance_variable_get(:@mutex)
-
-      # Hold the mutex like a losing #kill caller while the loop sees @killed and leaves
-      mutex.lock
-      timer.instance_variable_set(:@killed, true)
-      sleep(0.05)
-      callers = 3.times.map { Thread.new { timer.kill } }
-      Thread.pass until callers.all? { |t| t.status == 'sleep' || !t.alive? }
-      expect(callers).to all(be_alive)
-      timer_thread.kill
-      mutex.unlock
-
-      expect(callers.map { |t| t.join(1) }).to all(be_a(Thread))
-    ensure
-      callers&.each(&:kill)
-    end
   end
 
   describe 'thread priority' do
@@ -428,6 +394,206 @@ RSpec.describe Shoryuken::Helpers::TimerTask do
       creator.join
 
       expect(observed.pop).to eq(0)
+    end
+  end
+
+  describe '#kill while the task runs' do
+    def wait_until(deadline = Time.now + 1)
+      Thread.pass until yield || Time.now > deadline
+    end
+
+    it 'does not interrupt a run in progress and returns after it' do
+      release = ::Queue.new
+      started = ::Queue.new
+      runs = 0
+      reached_end = false
+      timer_thread = nil
+
+      timer = described_class.new(execution_interval: 0.01) do
+        runs += 1
+        timer_thread = Thread.current
+        started << true
+        release.pop
+        reached_end = true
+      end
+      timer.execute
+      expect(started.pop(timeout: 1)).to be(true)
+
+      killer = Thread.new { timer.kill }
+      wait_until { killer.status == 'sleep' || !killer.alive? }
+      expect(killer).to be_alive
+
+      release << true
+      expect(killer.join(1)).to eq(killer)
+      expect(killer.value).to be(true)
+      # The block ran to its end before #kill returned
+      expect(reached_end).to be(true)
+      expect(timer_thread.join(1)).to eq(timer_thread)
+      expect(runs).to eq(1)
+    end
+
+    it 'releases every concurrent caller once the run ends' do
+      release = ::Queue.new
+      started = ::Queue.new
+
+      timer = described_class.new(execution_interval: 0.01) do
+        started << true
+        release.pop
+      end
+      timer.execute
+      expect(started.pop(timeout: 1)).to be(true)
+
+      killers = 3.times.map { Thread.new { timer.kill } }
+      wait_until { killers.all? { |killer| killer.status == 'sleep' || !killer.alive? } }
+      expect(killers).to all(be_alive)
+
+      release << true
+      killers.each { |killer| expect(killer.join(1)).to eq(killer) }
+      results = killers.map(&:value)
+      expect(results.count(true)).to eq(1)
+      expect(results.count(false)).to eq(2)
+    end
+
+    it 'stops an idle timer at once without a run' do
+      ran = false
+      threads_before = Thread.list
+      timer = described_class.new(execution_interval: 3600) { ran = true }
+      timer.execute
+      timer_threads = Thread.list - threads_before
+      expect(timer_threads.size).to eq(1)
+
+      killer = Thread.new { timer.kill }
+      expect(killer.join(1)).to eq(killer)
+      expect(killer.value).to be(true)
+      expect(timer_threads.first.join(1)).to eq(timer_threads.first)
+      expect(ran).to be(false)
+    end
+
+    it 'returns when called from the block' do
+      results = ::Queue.new
+      runs = 0
+      timer = nil
+      threads_before = Thread.list
+
+      timer = described_class.new(execution_interval: 0.01) do
+        runs += 1
+        results << timer.kill
+      end
+      timer.execute
+      timer_thread = (Thread.list - threads_before).first
+
+      expect(results.pop(timeout: 1)).to be(true)
+      expect(timer_thread.join(1)).to eq(timer_thread)
+      expect(runs).to eq(1)
+    end
+
+    it 'returns when the run in progress raises' do
+      release = ::Queue.new
+      started = ::Queue.new
+
+      timer = described_class.new(execution_interval: 0.01) do
+        started << true
+        release.pop
+        raise StandardError, 'boom'
+      end
+      allow(timer).to receive(:warn)
+      timer.execute
+      expect(started.pop(timeout: 1)).to be(true)
+
+      killer = Thread.new { timer.kill }
+      wait_until { killer.status == 'sleep' || !killer.alive? }
+      expect(killer).to be_alive
+
+      release << true
+      expect(killer.join(1)).to eq(killer)
+      expect(killer.value).to be(true)
+    end
+
+    it 'returns without raising when the run in progress ends the timer thread with an error' do
+      release = ::Queue.new
+      started = ::Queue.new
+
+      timer = described_class.new(execution_interval: 0.01) do
+        Thread.current.report_on_exception = false
+        started << true
+        release.pop
+        raise NotImplementedError, 'boom'
+      end
+      timer.execute
+      expect(started.pop(timeout: 1)).to be(true)
+
+      killer = Thread.new { timer.kill }
+      wait_until { killer.status == 'sleep' || !killer.alive? }
+      expect(killer).to be_alive
+
+      # A waiting #kill must not re-raise the error that ends the timer thread:
+      # the caller is a worker ending its job, and a raise there would fail a
+      # good job and skip its delete.
+      release << true
+      expect(killer.join(1)).to eq(killer)
+      expect(killer.value).to be(true)
+    end
+
+    it 'returns after an error ended the timer thread' do
+      started = ::Queue.new
+      threads_before = Thread.list
+
+      timer = described_class.new(execution_interval: 0.01) do
+        Thread.current.report_on_exception = false
+        started << true
+        raise NotImplementedError, 'boom'
+      end
+      timer.execute
+      timer_thread = (Thread.list - threads_before).first
+      expect(started.pop(timeout: 1)).to be(true)
+      # No join: it would re-raise the error that ended the thread
+      wait_until { !timer_thread.alive? }
+      expect(timer_thread).not_to be_alive
+
+      # The wake-up of #kill must tolerate the thread already being gone: a dead
+      # thread raises on Thread#wakeup, and #kill runs in a job's ensure.
+      expect(timer.kill).to be(true)
+    end
+
+    it 'does not wake a block that is running' do
+      started = ::Queue.new
+      ran_for = nil
+
+      timer = described_class.new(execution_interval: 0.01) do
+        started << true
+        began = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        sleep(0.3)
+        ran_for = Process.clock_gettime(Process::CLOCK_MONOTONIC) - began
+      end
+      timer.execute
+      expect(started.pop(timeout: 1)).to be(true)
+
+      # A #kill that lands during the run waits for it, so it must not also wake
+      # the block: a wake-up would end its sleep early, and a task call is never
+      # cut off. The block is held here with sleep, the way the SDK holds one.
+      killer = Thread.new { timer.kill }
+      expect(killer.join(2)).to eq(killer)
+      expect(killer.value).to be(true)
+      expect(ran_for).to be_within(0.05).of(0.3)
+    end
+
+    it 'sleeps on after a wake-up that was not a stop' do
+      threads_before = Thread.list
+      runs = 0
+
+      timer = described_class.new(execution_interval: 30) { runs += 1 }
+      timer.execute
+      timer_thread = (Thread.list - threads_before).first
+      wait_until { timer_thread.status == 'sleep' }
+
+      # What a wake-up that was not meant as a stop looks like: the thread wakes
+      # with @killed not set. The loop checks @killed again before it runs, so the
+      # tick still waits for its interval.
+      timer_thread.wakeup
+      sleep(0.2)
+      expect(runs).to eq(0)
+
+      timer.kill
     end
   end
 end

@@ -71,7 +71,7 @@ module Shoryuken
       def message_processed(queue)
         @mutex.synchronize do
           paused_queue = @paused_queues.find { |_time, name| name == queue }
-          paused_queue[0] = Time.at(0) if paused_queue
+          paused_queue[0] = NOT_PAUSED if paused_queue
         end
       end
 
@@ -84,19 +84,20 @@ module Shoryuken
       def pause(queue)
         return unless @queues.delete(queue)
 
-        @paused_queues << [Time.now + delay, queue]
+        @paused_queues << [Process.clock_gettime(Process::CLOCK_MONOTONIC) + delay, queue]
         logger.debug "Paused #{queue}"
       end
 
       # Unpauses the first queue whose delay has expired.
       #
-      # Scans for any expired entry rather than only the head of the list: message_processed marks a queue ready by setting
-      # its time to the epoch, and that entry may sit behind an earlier-paused queue that is still paused - checking only the
+      # Scans for any expired entry rather than only the head of the list: message_processed marks a queue ready with
+      # NOT_PAUSED, and that entry may sit behind an earlier-paused queue that is still paused - checking only the
       # head would leave the ready queue stuck.
       #
       # @return [void]
       def unpause_queues
-        index = @paused_queues.index { |time, _name| time <= Time.now }
+        now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        index = @paused_queues.index { |time, _name| time <= now }
         return if index.nil?
 
         paused = @paused_queues.delete_at(index)
