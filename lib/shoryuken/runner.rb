@@ -88,7 +88,10 @@ module Shoryuken
       @signal_handlers = {}
 
       SIGNALS.each do |sig|
-        handler = proc { @self_write.puts(sig) }
+        # JRuby runs each signal on its own thread and #puts writes the text and the newline separately, so two
+        # signals that arrive together corrupt each other's line in the pipe (jruby/jruby#3182). One write keeps a
+        # line whole.
+        handler = proc { @self_write.write("#{sig}\n") }
         trap(sig, handler)
         @signal_handlers[sig] = handler
       rescue ArgumentError
@@ -200,7 +203,8 @@ module Shoryuken
         Thread.current.report_on_exception = false
         @launcher.stop
       ensure
-        @self_write.puts(GRACEFUL_STOP_DONE)
+        # One write keeps the line whole against a signal handler writing at the same time, see trap_signals
+        @self_write.write("#{GRACEFUL_STOP_DONE}\n")
       end
     end
 
