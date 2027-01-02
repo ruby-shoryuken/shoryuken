@@ -1,6 +1,5 @@
 # frozen_string_literal: true
 
-# rubocop:disable /BlockLength, Metrics/
 RSpec.describe Shoryuken::Middleware::Server::ExponentialBackoffRetry do
   let(:queue)     { 'default' }
   let(:sqs_queue) { double Shoryuken::Queue }
@@ -126,6 +125,25 @@ RSpec.describe Shoryuken::Middleware::Server::ExponentialBackoffRetry do
         expect(sqs_msg).to receive(:change_visibility).with(visibility_timeout: 500)
 
         expect { subject.call(TestWorker.new, queue, sqs_msg, sqs_msg.body) { raise 'failed' } }.not_to raise_error
+      end
+    end
+
+    context 'and the error message has control characters' do
+      it 'escapes them in the retry warning' do
+        TestWorker.get_shoryuken_options['retry_intervals'] = [300]
+
+        allow(sqs_msg).to receive(:change_visibility)
+
+        warnings = []
+        allow(Shoryuken.logger).to receive(:warn) { |&block| warnings << block.call }
+
+        expect {
+          subject.call(TestWorker.new, queue, sqs_msg, sqs_msg.body) { raise "failed\nsecond\e" }
+        }.not_to raise_error
+
+        expect(warnings).to include(
+          "Message #{sqs_msg.message_id} will attempt retry due to error: failed\\nsecond\\e"
+        )
       end
     end
 

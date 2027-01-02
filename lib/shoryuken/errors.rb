@@ -11,7 +11,12 @@ module Shoryuken
     InvalidConfigurationError = Class.new(BaseError)
 
     # Raised when a specified SQS queue does not exist or cannot be accessed
-    QueueNotFoundError = Class.new(BaseError)
+    class QueueNotFoundError < BaseError
+      # Set by {Shoryuken::EnvironmentLoader#validate_queues} on the error it raises for a configured queue, so
+      # that the CLI can tell a wrong queue setting from a lookup in user code
+      # @return [Boolean, nil] whether the error reports a wrong queue setting
+      attr_accessor :wrong_setting
+    end
 
     # Raised when worker registration fails due to conflicts (e.g., registering multiple workers for a batch queue)
     InvalidWorkerRegistrationError = Class.new(BaseError)

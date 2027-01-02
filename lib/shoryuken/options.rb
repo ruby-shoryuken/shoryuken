@@ -11,7 +11,7 @@ module Shoryuken
       queues: [],
       aws: {},
       delay: 0.0,
-      timeout: 8,
+      timeout: 25,
       lifecycle_events: {
         startup: [],
         dispatch: [],
@@ -277,18 +277,23 @@ module Shoryuken
       Shoryuken::Logging.logger = logger
     end
 
-    # Returns the thread priority setting
+    # Returns the thread priority option
+    #
+    # Reads {#options} on every call: a config file read after a Ruby write replaces the value, as it does for
+    # every other option key
     #
     # @return [Integer] the thread priority
     def thread_priority
-      @thread_priority ||= options[:thread_priority]
+      options[:thread_priority]
     end
 
-    # Sets the thread priority
+    # Sets the thread priority option
     #
     # @param value [Integer] the thread priority value
     # @return [Integer] the thread priority
-    attr_writer :thread_priority
+    def thread_priority=(value)
+      options[:thread_priority] = value
+    end
 
     # Registers a worker class with the worker registry
     #
@@ -352,7 +357,7 @@ module Shoryuken
     end
 
     # Returns the default worker options hash. Workers read them with String keys, so `shoryuken check` and
-    # `shoryuken start` fail on any other key
+    # `shoryuken start` fail on any other key or on a key that is not a worker option
     #
     # @return [Hash{String => Object}] the default worker options
     def default_worker_options
@@ -386,10 +391,10 @@ module Shoryuken
 
     # Registers a block to run at a point in the Shoryuken lifecycle.
     #
-    # @param event [Symbol] the lifecycle event (:startup, :quiet, :shutdown, or :stopped)
+    # @param event [Symbol] the lifecycle event (:startup, :dispatch, :utilization_update, :quiet, :shutdown, or :stopped)
     # @param block [Proc] the block to execute for the event
     # @return [void]
-    # @raise [ArgumentError] if event is not a Symbol or not a valid event name
+    # @raise [Errors::InvalidEventError] if event is not a Symbol or not a valid event name
     # @yield the block to execute for the event
     # @example
     #   Shoryuken.configure_server do |config|
@@ -448,6 +453,13 @@ module Shoryuken
     # @return [Boolean] true if FIFO deduplication id generation is enabled
     def fifo_message_deduplication?
       @fifo_message_deduplication
+    end
+
+    # Checks if code reloading is enabled
+    #
+    # @return [Boolean] true if code reloading is enabled
+    def enable_reloading?
+      @enable_reloading
     end
 
     private

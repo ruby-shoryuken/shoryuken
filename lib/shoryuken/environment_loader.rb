@@ -79,7 +79,7 @@ module Shoryuken
     #
     # @return [void]
     # @raise [Errors::InvalidConfigurationError] if an option has an invalid value or a default worker option key
-    #   is not a String
+    #   is not a String or is not a known worker option
     # @raise [Errors::InvalidPollingStrategyError] if a polling strategy name does not resolve
     def load
       validate_options
@@ -98,7 +98,7 @@ module Shoryuken
     #
     # @return [Array<String>] the problems found, empty when the configuration is valid
     # @raise [Shoryuken::Errors::BaseError] when an option has an invalid value, a default worker option key is not
-    #   a String, a daemon has no logfile or a queue does not exist
+    #   a String or is not a known worker option, a daemon has no logfile or a queue does not exist
     def check
       validate_options
       validate_logfile
@@ -314,7 +314,7 @@ module Shoryuken
     # Validates that all configured queues exist in SQS
     #
     # @return [void]
-    # @raise [ArgumentError] if any queues do not exist
+    # @raise [Errors::QueueNotFoundError] if any queues do not exist
     def validate_queues
       return Shoryuken.logger.warn { 'No queues supplied' } if Shoryuken.ungrouped_queues.empty?
 
@@ -337,7 +337,9 @@ module Shoryuken
         It's also possible that you don't have permission to access the specified queues.
       MSG
 
-      raise Errors::QueueNotFoundError, error_msg
+      error = Errors::QueueNotFoundError.new(error_msg)
+      error.wrong_setting = true
+      raise error
     end
 
     # Warns when the worker threads of all groups outnumber the connections of the ActiveRecord pool, as jobs that use
@@ -389,10 +391,11 @@ module Shoryuken
                .filter_map { |worker_class| worker_perform_problem(worker_class) }
     end
 
-    # Validates that the keys of the global default worker options are Strings
+    # Validates that the keys of the global default worker options are Strings and known worker options
     #
     # @return [void]
-    # @raise [Errors::InvalidConfigurationError] if a key of the default worker options is not a String
+    # @raise [Errors::InvalidConfigurationError] if a key of the default worker options is not a String or is not a
+    #   known worker option
     def validate_default_worker_options
       problems = default_worker_options_problems
       return if problems.empty?
@@ -400,12 +403,17 @@ module Shoryuken
       raise Errors::InvalidConfigurationError, problems.join("\n")
     end
 
-    # Returns a problem for each key of the global default worker options that is not a String: workers read these
-    # options with String keys, so any other key is ignored
+    # Returns a problem for each key of the global default worker options that is not a String or is not a worker
+    # option Shoryuken reads: workers read these options with String keys, so any other key is ignored. A non-String
+    # key whose name is unknown gets the unknown-key message, so no problem suggests a key Shoryuken rejects
     #
-    # @return [Array<String>] one message per non-String key
+    # @return [Array<String>] one message per bad key
     def default_worker_options_problems
+      unknown_message = Contracts::Worker.error_messages.fetch('unknown')
+
       Shoryuken.default_worker_options.filter_map do |key, _|
+        next "Shoryuken.default_worker_options.#{key} #{unknown_message}" unless Contracts::Worker.known_key?(key)
+
         next if key.is_a?(String)
 
         "Shoryuken.default_worker_options takes String keys only: use '#{key}' instead of the #{key.class.name} key"

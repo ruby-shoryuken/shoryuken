@@ -1,5 +1,32 @@
 ## [Unreleased]
 
+- Fix: the end of a job no longer cuts off a visibility extension in progress
+  - `TimerTask#kill` no longer kills the timer thread inside a task call: on Ruby before 4.1.0, killing a
+    thread waiting inside the AWS SDK's credentials refresh could leave the SQS calls already waiting on
+    that mutex asleep until the next refresh, while calls that start after it still go through
+  - A job that ends while an extension is in progress now waits for it, so the extension is sent before the
+    delete or the retry backoff
+
+- Fix: the `:utilization_update` payload carries a `sequence_number` that orders its busy count against the
+  group's other events
+  - Two workers of one group that finish together could deliver their events in the wrong order, so a listener
+    kept an old busy count and the group looked busy while it was idle; a listener can now keep the event with
+    the highest `sequence_number` it sees for a group and drop the ones with a lower number
+
+- Fix: log lines escape control characters from messages and cut long message text to 200 characters
+  - A job class name or an exception message with newlines no longer writes extra log lines: the control
+    characters are written escaped (`\n`, `\e`, `\u0085`)
+  - Text longer than 200 characters is cut and the cut is marked with `...`; a multi-line exception message from
+    user code now logs as one escaped line
+
+- Breaking: the default shutdown `timeout` is 25 s instead of 8
+  - A platform that waits less than 30 s after SIGTERM can kill the process before the 25 s are up: set
+    `timeout: 8` or lower there, such as plain `docker stop` (10 s) or Fly.io (5 s)
+
+- Fix: `shoryuken sqs mv` and `shoryuken sqs requeue` from a FIFO queue to a standard queue failed for every
+  message: the send carried `MessageDeduplicationId`, which a standard queue rejects; a new
+  `MessageDeduplicationId` is now sent only when the target queue is FIFO
+
 - Breaking: a repeated `-q`/`--queues` appends to the queue list instead of replacing it
   - `shoryuken start -q a -q b` now also processes the queues of the earlier `-q`: they were dropped and their
     messages stayed in SQS
@@ -22,6 +49,29 @@
   - The ActiveJob adapters' `stopping?` stays `false` after TSTP, so a continuable job runs on; it stopped at its next
     checkpoint
   - `Launcher#quiet` does the same in a process that runs its own launcher
+
+- Breaking: `shoryuken check` and `shoryuken start` fail for a key of `Shoryuken.default_worker_options` that is not
+  a worker option
+  - Workers read these options with String keys, so a typo such as
+    `Shoryuken.default_worker_options['auto_delte'] = true` was ignored without a warning and had no effect
+  - `[FAIL] Shoryuken.default_worker_options.auto_delte is not a known worker option` for an unknown key
+  - Both commands now exit 1 for a configuration that passed `check` and booted before, and
+    `Shoryuken::EnvironmentLoader.load_for_rails_console` raises `Shoryuken::Errors::InvalidConfigurationError`
+  - `shoryuken start -d` exits 1 without `-r` or `require` in the config file; with either the daemon logs the
+    `[FAIL]` line to its logfile and stops while the launching command exits 0, as for other errors in required
+    files
+  - keys written after the CLI has booted, or in a process that runs neither `check` nor `start`, are not checked
+
+- Breaking: `Shoryuken.enable_reloading` was replaced with the `Shoryuken.enable_reloading?` reader
+  - `Shoryuken.enable_reloading` raises `NoMethodError`; read the setting with `Shoryuken.enable_reloading?`
+  - `Shoryuken.enable_reloading = true` still enables code reloading
+
+- Fix: `shoryuken start` reports a configured queue that does not exist as one
+  `[FAIL] The specified queue(s) ... do not exist.` line on stderr and exits with status 1, without a backtrace
+  - `shoryuken start -d` without `-r` printed one `[FAIL]` line per line of the raised error, each ending with its
+    class name
+  - `shoryuken start -d` with `-r` is unchanged: the error still goes only to the log file with its backtrace and
+    the launching process exits 0
 
 - Fix: a daemon (`-d`) no longer loses its signal pipe, which made it exit on TERM, INT or USR1 without a graceful
   shutdown and without waiting for its busy workers
@@ -62,11 +112,12 @@
   - Workers read these options with String keys, so `Shoryuken.default_worker_options = { auto_delete: true }` and
     `Shoryuken.default_worker_options[:auto_delete] = true` were ignored without a warning
   - `[FAIL] Shoryuken.default_worker_options takes String keys only: use 'auto_delete' instead of the Symbol key`
-    for a Symbol key
+    for a known Symbol key
   - Both commands now exit 1 for a configuration that passed `check` and booted before, and
     `Shoryuken::EnvironmentLoader.load_for_rails_console` raises `Shoryuken::Errors::InvalidConfigurationError`
-  - `shoryuken start -d` exits 1 without `-r`; with `-r` the daemon logs the `[FAIL]` line to its logfile and
-    stops while the launching command exits 0, as for other errors in required files
+  - `shoryuken start -d` exits 1 without `-r` or `require` in the config file; with either the daemon logs the
+    `[FAIL]` line to its logfile and stops while the launching command exits 0, as for other errors in required
+    files
   - keys written after the CLI has booted, or in a process that runs neither `check` nor `start`, are not checked
 
 - Fix: `shoryuken check` rejects a `polling_strategy` that is not a polling strategy, including one inherited
@@ -115,7 +166,7 @@
   - Commands and their prefixes, option names, short aliases and clusters, defaults, value parsing, error messages
     (with `Did you mean?`) and exit statuses stay the same, except for these differences:
   - Help (`help`, `-h`, `--help`) lists the options with `--[no-]flag` and without Thor's brackets
-  - `-h` and `--help` after a command print its help: `shoryuken start -h` was rejected as an unknown switch
+  - `-h` and `--help` after a command print its help: `shoryuken start -h` failed with `was called with arguments ["-h"]`
   - The `tree` command that Thor added is gone
   - `-D N` as the first argument runs `start` with that delay; Thor took a leading `-D` for `help`
   - An argument after `--` is never an option value: Thor gave it to an option left without one (`start -q a -- b`
@@ -159,6 +210,11 @@
 - Enhancement: `shoryuken start -R` and `shoryuken check -R` log a warning when the total concurrency of all
   groups is larger than the ActiveRecord connection pool, naming both numbers and `max_connections` (`pool` before
   Rails 8.1)
+  - A new Rails 8.1 app has a pool of 5 and Shoryuken a default concurrency of 25: jobs that waited longer than the
+    checkout timeout (5 s by default) for a free connection failed with `ActiveRecord::ConnectionTimeoutError`, and
+    nothing said why at boot
+  - The check reads the pool size without connecting and loads `ActiveRecord::Base` for it. It is skipped when the
+    pool cannot be read, for example without `config/database.yml`
 
 - Fix: requiring `shoryuken` no longer loads `ActiveJob::Base`, so `config.active_job` settings made in
   `config/initializers` (such as `queue_adapter` and `queue_name_prefix`) take effect, in the app and in
@@ -171,14 +227,6 @@
   and re-raises the job error
   - Before, the remaining handlers were skipped and the job error was replaced by the handler's error
   - Only a `StandardError` from a handler is rescued; others (`Interrupt`, `SystemExit`) still propagate
-
-- Enhancement: `shoryuken start -R` logs a warning when the total concurrency of all groups is larger than the
-  ActiveRecord connection pool, naming both numbers and `max_connections` (`pool` before Rails 8.1)
-  - A new Rails 8.1 app has a pool of 5 and Shoryuken a default concurrency of 25: jobs that waited longer than the
-    checkout timeout (5 s by default) for a free connection failed with `ActiveRecord::ConnectionTimeoutError`, and
-    nothing said why at boot
-  - The check reads the pool size without connecting and loads `ActiveRecord::Base` for it. It is skipped when the
-    pool cannot be read, for example without `config/database.yml`
 
 - Fix: `shoryuken start` traps INT, TERM, USR1, TSTP and TTIN again after it loads the application (Rails or the `-r`
   files), and logs a warning that names where a replaced handler was defined
@@ -514,9 +562,22 @@
     not a non-negative number, a malformed `queues` entry or group) now raise
     `Shoryuken::Errors::InvalidConfigurationError` naming the option, instead of failing later or being ignored
   - Unknown keys, globally or in a group (e.g. a mistyped `concurency`), log a warning naming the key; they are not
-    rejected, so custom keys kept in the options keep working
+    rejected, so custom keys kept in the options keep working. A key that names a Ruby-only setting
+    (`cache_visibility_timeout`, `active_job_queue_name_prefixing`, `fifo_message_deduplication`,
+    `active_job_fifo_message_deduplication` or `enable_reloading`) gets a warning naming its Ruby setter instead
   - Validation runs on `Shoryuken::Contractable`, a copy of the karafka-core contract layer (MIT), with no new
     dependency
+
+- Breaking: `Shoryuken.thread_priority=` sets the `thread_priority` option, so the config file value wins over
+  one set in a Rails initializer, as it does for every other option
+  - `shoryuken check` and `shoryuken start` exit 1 when the value is not an Integer after the config file is
+    read (e.g. `'high'`, `nil` or `1.5` set in an initializer); they used to start and then fail every message
+    or run with a different value, and `Shoryuken::EnvironmentLoader#load`, which `load_for_rails_console`
+    calls, now raises `Shoryuken::Errors::InvalidConfigurationError` where it used to load
+  - Remove the `thread_priority` key from the config file to keep a value set in Ruby
+  - Options set in `-r` files load after validation and are not checked, nor are the options of a process that
+    starts its own `Shoryuken::Launcher` without `Shoryuken::EnvironmentLoader#load`: a `nil` there now fails
+    every message, it used to run with the config file or default value
 
 - Fix: `auto_visibility_timeout` now extends a message by the `visibility_timeout` set in
   `sqs_client_receive_message_opts` when there is one
@@ -560,6 +621,9 @@
   `shoryuken` no longer raises `NameError: uninitialized constant ActiveJob::QueueAdapters::ShoryukenAdapter`
   - `require 'shoryuken'` with ActiveJob loaded now autoloads both adapter classes instead of requiring their files
 
+- Fix: a backward system clock step no longer keeps an empty queue paused for the `delay` plus the size of the step
+  - `WeightedRoundRobin` and `StrictPriority` now time the pause with the monotonic clock, like the shutdown deadline
+
 - Fix: a Symbol queue name works like the same String and a nil queue name raises a clear error
   - `Shoryuken::Client.queues(:name)`, `Worker.perform_async(body, queue: :name)`, `Shoryuken::Queue.new(client, :name)`,
     `Shoryuken.add_queue(:name, weight, group)` and a Symbol queue in `queues:` (YAML or code) raised
@@ -578,7 +642,7 @@
     processed only part of the queue. They now long-poll and stop only after several empty batches in a row
   - Messages received again after the visibility timeout expires are no longer dumped, moved or counted twice
   - Messages are still deleted only after the dump/mv, so a failed run deletes nothing and a queue larger than
-    the SQS in-flight limit (~120k standard / ~20k FIFO) drains over several runs - no message is lost
+    the SQS in-flight limit (~120k messages, standard and FIFO) drains over several runs - no message is lost
 
 - Fix: Graceful stop no longer deadlocks when a manager's dispatch loop never started (mensfeld)
   - `Launcher#stop` deadlocked when the stop arrived before the dispatch loop started, or when an embedded

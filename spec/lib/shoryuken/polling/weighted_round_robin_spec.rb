@@ -32,30 +32,46 @@ RSpec.describe Shoryuken::Polling::WeightedRoundRobin do
 
       allow(subject).to receive(:delay).and_return(10)
 
-      now = Time.now
-      allow(Time).to receive(:now).and_return(now)
+      now = 1_000.0
+      stub_monotonic_clock { now }
 
       # pause the first queue
       subject.messages_found(queue1, 0)
       expect(subject.next_queue).to eq(queue2)
 
       now += 5
-      allow(Time).to receive(:now).and_return(now)
-
       # pause the second queue
       subject.messages_found(queue2, 0)
       expect(subject.next_queue).to eq(nil)
 
       # queue1 should be unpaused now
       now += 6
-      allow(Time).to receive(:now).and_return(now)
       expect(subject.next_queue).to eq(queue1)
 
       # queue1 should be unpaused and added to the end of queues now
       now += 6
-      allow(Time).to receive(:now).and_return(now)
       expect(subject.next_queue).to eq(queue1)
       expect(subject.next_queue).to eq(queue2)
+    end
+
+    it 'unpauses within the delay after the wall clock steps back' do
+      queues << queue1
+
+      allow(subject).to receive(:delay).and_return(10)
+
+      now = 1_000.0
+      wall = Time.at(1_000_000)
+      stub_monotonic_clock { now }
+      allow(Time).to receive(:now) { wall }
+
+      subject.messages_found(queue1, 0) # queue1 paused for 10 s
+
+      wall -= 3_600 # the wall clock steps back one hour
+      now += 5
+      expect(subject.next_queue).to eq(nil)
+
+      now += 6 # 11 s after the pause started
+      expect(subject.next_queue).to eq(queue1)
     end
   end
 
@@ -143,13 +159,12 @@ RSpec.describe Shoryuken::Polling::WeightedRoundRobin do
       queues << queue2
 
       allow(subject).to receive(:delay).and_return(10)
-      now = Time.now
-      allow(Time).to receive(:now).and_return(now)
+      now = 1_000.0
+      stub_monotonic_clock { now }
 
       subject.messages_found(queue1, 0) # queue1 paused until now + 10
 
       now += 1
-      allow(Time).to receive(:now).and_return(now)
       subject.messages_found(queue2, 0) # queue2 paused until now + 10 (after queue1)
 
       # both queues paused, nothing pollable yet
@@ -160,6 +175,20 @@ RSpec.describe Shoryuken::Polling::WeightedRoundRobin do
 
       # queue2 must be pollable even though the earlier-paused queue1 is still paused
       expect(subject.next_queue).to eq(queue2)
+    end
+
+    it 'ends a pause early when the monotonic clock starts before zero' do
+      queues << queue1
+
+      allow(subject).to receive(:delay).and_return(10)
+
+      now = -3_600.0
+      stub_monotonic_clock { now }
+
+      subject.messages_found(queue1, 0) # pauses queue1
+      subject.message_processed(queue1) # marks queue1 to be unpaused
+
+      expect(subject.next_queue).to eq(queue1)
     end
   end
 

@@ -813,11 +813,68 @@ RSpec.describe Shoryuken::EnvironmentLoader do
     context 'when the defaults hold two non-String keys' do
       before { Shoryuken.default_worker_options = { auto_delete: true, 1 => 'x' } }
 
-      it 'fails check with one line per key, naming its class' do
+      it 'fails check with one line per key' do
         expect { subject.check }.to raise_error(
           Shoryuken::Errors::InvalidConfigurationError,
           "Shoryuken.default_worker_options takes String keys only: use 'auto_delete' instead of the Symbol key\n" \
-          "Shoryuken.default_worker_options takes String keys only: use '1' instead of the Integer key"
+          'Shoryuken.default_worker_options.1 is not a known worker option'
+        )
+      end
+    end
+
+    context 'when a mistyped Symbol key is set' do
+      before { Shoryuken.default_worker_options = { auto_delte: true } }
+
+      it 'fails check with the unknown-key message instead of naming an unknown String key' do
+        expect { subject.check }.to raise_error(
+          Shoryuken::Errors::InvalidConfigurationError,
+          'Shoryuken.default_worker_options.auto_delte is not a known worker option'
+        )
+      end
+    end
+
+    context 'when an unknown String key is set with default_worker_options=' do
+      before { Shoryuken.default_worker_options = { 'queue' => 'default', 'auto_delte' => true } }
+
+      it 'fails check naming the key' do
+        expect { subject.check }.to raise_error(
+          Shoryuken::Errors::InvalidConfigurationError,
+          'Shoryuken.default_worker_options.auto_delte is not a known worker option'
+        )
+      end
+    end
+
+    context 'when an unknown String key is written into the defaults' do
+      before { Shoryuken.default_worker_options['auto_delte'] = true }
+
+      it 'fails check naming the key' do
+        expect { subject.check }.to raise_error(
+          Shoryuken::Errors::InvalidConfigurationError,
+          'Shoryuken.default_worker_options.auto_delte is not a known worker option'
+        )
+      end
+    end
+
+    context 'when the defaults hold a non-String and an unknown String key' do
+      before { Shoryuken.default_worker_options = { auto_delete: true, 'auto_delte' => true } }
+
+      it 'fails check with one line per key' do
+        expect { subject.check }.to raise_error(
+          Shoryuken::Errors::InvalidConfigurationError,
+          "Shoryuken.default_worker_options takes String keys only: use 'auto_delete' instead of the Symbol key\n" \
+          'Shoryuken.default_worker_options.auto_delte is not a known worker option'
+        )
+      end
+    end
+
+    context 'when the defaults hold two unknown String keys' do
+      before { Shoryuken.default_worker_options = { 'auto_delte' => true, 'bady' => 1 } }
+
+      it 'fails check with one line per key' do
+        expect { subject.check }.to raise_error(
+          Shoryuken::Errors::InvalidConfigurationError,
+          "Shoryuken.default_worker_options.auto_delte is not a known worker option\n" \
+          'Shoryuken.default_worker_options.bady is not a known worker option'
         )
       end
     end
@@ -836,6 +893,14 @@ RSpec.describe Shoryuken::EnvironmentLoader do
       end
     end
 
+    context 'when the defaults hold known keys the shipped ones do not have' do
+      before { Shoryuken.default_worker_options = { 'body_parser' => :json, 'non_retryable_exceptions' => [] } }
+
+      it 'passes check' do
+        expect(subject.check).to eq([])
+      end
+    end
+
     context 'when a Symbol key is set and the environment loads' do
       before { Shoryuken.default_worker_options[:auto_delete] = true }
 
@@ -845,6 +910,19 @@ RSpec.describe Shoryuken::EnvironmentLoader do
         expect { subject.load }.to raise_error(
           Shoryuken::Errors::InvalidConfigurationError,
           "Shoryuken.default_worker_options takes String keys only: use 'auto_delete' instead of the Symbol key"
+        )
+      end
+    end
+
+    context 'when an unknown String key is set and the environment loads' do
+      before { Shoryuken.default_worker_options['auto_delte'] = true }
+
+      it 'fails the load naming the key and logs no warning' do
+        expect(Shoryuken.logger).not_to receive(:warn)
+
+        expect { subject.load }.to raise_error(
+          Shoryuken::Errors::InvalidConfigurationError,
+          'Shoryuken.default_worker_options.auto_delte is not a known worker option'
         )
       end
     end
