@@ -114,11 +114,13 @@ module Shoryuken
 
     # Adds a queue to a processing group with the specified weight
     #
-    # @param queue [String] the name of the queue
+    # @param queue [String, Symbol] the name of the queue
     # @param weight [Integer] the weight (priority) of the queue
     # @param group [String] the name of the group to add the queue to
     # @return [void]
     def add_queue(queue, weight, group)
+      queue = queue.to_s if queue.is_a?(Symbol)
+
       weight.times do
         groups[group][:queues] << queue
       end

@@ -18,6 +18,17 @@ RSpec.describe Shoryuken::Client do
       expect(Shoryuken::Client.queues(queue_name).url).to eq queue_url
     end
 
+    it 'returns the same queue for a Symbol name and a String name' do
+      expect(described_class.queues(queue_name.to_sym)).to equal(described_class.queues(queue_name))
+    end
+
+    it 'raises QueueNotSpecifiedError for a nil name' do
+      expect { described_class.queues(nil) }.to raise_error(
+        Shoryuken::Errors::QueueNotSpecifiedError,
+        'No queue name given: pass a queue name, URL or ARN'
+      )
+    end
+
     it 'constructs each queue only once under concurrent first access' do
       allow(described_class).to receive(:sqs).and_return(sqs)
 

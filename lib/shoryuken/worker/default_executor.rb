@@ -14,7 +14,7 @@ module Shoryuken
         # @param body [Object] the message body
         # @param options [Hash] additional SQS message options
         # @option options [Hash] :message_attributes custom message attributes
-        # @option options [String] :queue override the default queue
+        # @option options [String, Symbol] :queue override the default queue
         # @return [Aws::SQS::Types::SendMessageResult] the send result
         # @raise [Errors::QueueNotSpecifiedError] if no :queue is given and the worker has no queue or several queues
         def perform_async(worker_class, body, options = {})
@@ -44,7 +44,7 @@ module Shoryuken
         # @param body [Object] the message body
         # @param options [Hash] SQS message options for the delayed job
         # @option options [Hash] :message_attributes custom message attributes
-        # @option options [String] :queue override the default queue
+        # @option options [String, Symbol] :queue override the default queue
         # @return [Aws::SQS::Types::SendMessageResult] the send result
         # @raise [Errors::InvalidDelayError] if delay exceeds 15 minutes
         # @raise [Errors::FifoDelayNotSupportedError] if a delay is used with a FIFO queue

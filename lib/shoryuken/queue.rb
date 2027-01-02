@@ -68,7 +68,8 @@ module Shoryuken
     # Initializes a new Queue instance
     #
     # @param client [Aws::SQS::Client] the SQS client
-    # @param name_or_url_or_arn [String] the queue name, URL, or ARN
+    # @param name_or_url_or_arn [String, Symbol] the queue name, URL, or ARN
+    # @raise [Errors::QueueNotSpecifiedError] if the name is nil
     def initialize(client, name_or_url_or_arn)
       self.client = client
       set_name_and_url(name_or_url_or_arn)
@@ -352,9 +353,14 @@ module Shoryuken
 
     # Sets the queue name and URL from a name, URL, or ARN
     #
-    # @param name_or_url_or_arn [String] the queue identifier
+    # @param name_or_url_or_arn [String, Symbol] the queue identifier
     # @return [void]
+    # @raise [Errors::QueueNotSpecifiedError] if the name is nil
     def set_name_and_url(name_or_url_or_arn) # rubocop:disable Naming/AccessorMethodName
+      raise Errors::QueueNotSpecifiedError, 'No queue name given: pass a queue name, URL or ARN' if name_or_url_or_arn.nil?
+
+      name_or_url_or_arn = name_or_url_or_arn.to_s if name_or_url_or_arn.is_a?(Symbol)
+
       if name_or_url_or_arn.include?('://')
         set_by_url(name_or_url_or_arn)
 

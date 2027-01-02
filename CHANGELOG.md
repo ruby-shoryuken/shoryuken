@@ -631,6 +631,17 @@
 - Fix: a backward system clock step no longer keeps an empty queue paused for the `delay` plus the size of the step
   - `WeightedRoundRobin` and `StrictPriority` now time the pause with the monotonic clock, like the shutdown deadline
 
+- Fix: a Symbol queue name works like the same String and a nil queue name raises a clear error
+  - `Shoryuken::Client.queues(:name)`, `Worker.perform_async(body, queue: :name)`, `Shoryuken::Queue.new(client, :name)`,
+    `Shoryuken.add_queue(:name, weight, group)` and a Symbol queue in `queues:` (YAML or code) raised
+    `NoMethodError` (`undefined method 'include?'`); each now uses the name as the same String
+  - `Shoryuken::Client.queues(nil)` and `perform_async` on a worker with `queue: nil` or `queue: [nil]` raised the
+    same `NoMethodError` or a `QueueNotFoundError` for an empty name; they now raise
+    `Shoryuken::Errors::QueueNotSpecifiedError`
+  - The inline executor now matches the default one: a worker without a queue raises
+    `Shoryuken::Errors::QueueNotSpecifiedError` instead of running the job with a nil queue name, and a Symbol
+    `queue:` reaches `#perform` as the same String
+
 ## [7.0.4] - 2026-09-23
 
 - Fix: `shoryuken sqs dump`/`mv` no longer stop early on real SQS (mensfeld)

@@ -345,7 +345,10 @@ module Shoryuken
 
         case shoryuken_options_hash['queue']
         when Array
-          shoryuken_options_hash['queue'].map!(&:to_s)
+          # Only an all-nil array becomes no queue: a nil beside names keeps them several, so sending raises
+          # instead of silently picking one.
+          queue = shoryuken_options_hash['queue']
+          shoryuken_options_hash['queue'] = queue.all?(nil) ? [] : queue.map(&:to_s)
         when Symbol
           shoryuken_options_hash['queue'] = shoryuken_options_hash['queue'].to_s
         end

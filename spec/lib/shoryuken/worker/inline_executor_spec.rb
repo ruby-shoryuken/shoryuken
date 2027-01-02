@@ -72,6 +72,24 @@ RSpec.describe Shoryuken::Worker::InlineExecutor do
       end
     end
 
+    context 'with a nil worker queue' do
+      before { TestWorker.get_shoryuken_options['queue'] = nil }
+
+      it 'raises without a queue option' do
+        expect {
+          TestWorker.perform_async('test')
+        }.to raise_error(Shoryuken::Errors::QueueNotSpecifiedError, 'TestWorker has no queue: pass the queue: option')
+      end
+    end
+
+    it 'runs the job with a Symbol queue given in the options as the same String' do
+      expect_any_instance_of(TestWorker).to receive(:perform) do |_, sqs_msg, _|
+        expect(sqs_msg.queue_name).to eq('a_queue')
+      end
+
+      TestWorker.perform_async('test', queue: :a_queue)
+    end
+
     context 'with a one-element worker queue array' do
       before { TestWorker.get_shoryuken_options['queue'] = %w[queue1] }
 

@@ -80,6 +80,23 @@ RSpec.describe Shoryuken::Queue do
       end
     end
 
+    context 'when queue name supplied as a Symbol' do
+      subject { described_class.new(sqs, queue_name.to_sym) }
+
+      specify do
+        expect(subject.name).to eq(queue_name)
+      end
+    end
+
+    context 'when nil supplied' do
+      it 'raises QueueNotSpecifiedError' do
+        expect { described_class.new(sqs, nil) }.to raise_error(
+          Shoryuken::Errors::QueueNotSpecifiedError,
+          'No queue name given: pass a queue name, URL or ARN'
+        )
+      end
+    end
+
     %w[NonExistentQueue QueueDoesNotExist].each do |code|
       context "when SQS reports the queue missing as #{code}" do
         it 'raises QueueNotFoundError naming the queue' do
