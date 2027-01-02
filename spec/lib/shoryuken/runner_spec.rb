@@ -83,6 +83,45 @@ RSpec.describe Shoryuken::Runner do
       expect(events).to eq(%i[daemon load])
     end
 
+    context 'when eager loading the gem' do
+      let(:events) { [] }
+
+      before do
+        allow(Process).to receive(:daemon) { events << :daemon }
+        allow_any_instance_of(Shoryuken::EnvironmentLoader).to receive(:load) { events << :load }
+        allow_any_instance_of(Zeitwerk::Loader).to receive(:eager_load) { events << :eager_load }
+        allow(Shoryuken::Launcher).to receive(:new) do
+          events << :launcher
+          launcher
+        end
+      end
+
+      it 'eager loads between the application load and the launcher' do
+        cli.run({})
+
+        expect(events).to eq(%i[load eager_load launcher])
+      end
+
+      it 'eager loads after the fork when a daemon has files to require' do
+        cli.run(daemon: true, logfile: '/dev/null', require: './workers')
+
+        expect(events).to eq(%i[daemon load eager_load launcher])
+      end
+
+      it 'eager loads before the fork when a daemon has nothing to require' do
+        cli.run(daemon: true, logfile: '/dev/null')
+
+        expect(events).to eq(%i[load eager_load daemon launcher])
+      end
+
+      it 'stops the start with the original error when the eager load fails' do
+        allow_any_instance_of(Zeitwerk::Loader).to receive(:eager_load).and_raise(LoadError, 'broken gem file')
+
+        expect { cli.run({}) }.to raise_error(LoadError, 'broken gem file')
+        expect(Shoryuken::Launcher).not_to have_received(:new)
+      end
+    end
+
     context 'with a pidfile' do
       let(:dir) { Dir.mktmpdir }
       let(:pidfile) { File.join(dir, 'shoryuken.pid') }

@@ -45,12 +45,12 @@ module Shoryuken
       # start threads that the fork would kill (#219), so it loads before the fork only when there is nothing to require.
       load_before_fork = Shoryuken.options[:daemon] && !Shoryuken.options[:require]
       loader.validate_daemon_options if Shoryuken.options[:daemon]
-      loader.load if load_before_fork
+      load_environment(loader) if load_before_fork
 
       daemonize(Shoryuken.options)
       write_pid(Shoryuken.options)
 
-      loader.load unless load_before_fork
+      load_environment(loader) unless load_before_fork
 
       restore_signal_traps
 
@@ -79,6 +79,22 @@ module Shoryuken
     end
 
     private
+
+    # Loads the application and eager loads the gem's own files before any worker thread runs. Zeitwerk matches
+    # a require to its callback through `$LOADED_FEATURES.last`, so a worker thread that autoloads a gem file
+    # while another thread runs a plain require can make it raise `NoMethodError` on nil.
+    #
+    # @param loader [Shoryuken::EnvironmentLoader] the environment loader that loads the application
+    # @return [void]
+    def load_environment(loader)
+      loader.load
+
+      # Both files here require 'active_job', and JobWrapper registers itself for the default queue when it
+      # loads, so an application that does not use Active Job must not load them.
+      GEM_LOADER.do_not_eager_load(File.join(GEM_LOADER.dirs.first, 'shoryuken', 'active_job'))
+
+      GEM_LOADER.eager_load
+    end
 
     # Traps the signals, so that one that arrives while the application loads waits in the pipe until the launcher
     # runs
