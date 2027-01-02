@@ -67,7 +67,14 @@ def check_scenarios(with_worker, without_worker, dir)
   File.write(malformed_config, "queues:\n  - [#{with_worker}\n")
   status, output = run_shoryuken_command_until_exit('check', '-C', malformed_config, '-r', worker_file)
   assert_equal(1, status.exitstatus, "malformed config file must exit 1, got: #{output}")
-  assert_includes(output, '[FAIL] (<unknown>): did not find expected')
+  # The parser's wording differs per engine; assert the shape both share (the (<unknown>) context and the
+  # line/column position). A swallowed error reports a different [FAIL] line, so this still fails.
+  fail_lines = output.lines.grep(/\A\[FAIL\]/)
+  assert_equal(1, fail_lines.size, "a malformed config file must report one [FAIL] line, got: #{output}")
+  assert(
+    fail_lines.first.match?(/\A\[FAIL\] \(<unknown>\): .+ at line \d+ column \d+$/),
+    "the [FAIL] line must report a YAML syntax error with its position, got: #{output}"
+  )
   refute(output.include?('.rb:'), "a malformed config file must not print a backtrace, got: #{output}")
 
   aliased_config = File.join(dir, 'aliased.yml')

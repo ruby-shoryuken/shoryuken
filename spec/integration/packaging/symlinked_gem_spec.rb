@@ -69,21 +69,24 @@ Bundler.with_unbundled_env do
     gem_home = File.join(dir, 'gems')
     bin = install_gem(build_gem(dir), gem_home)
     gem_dir = Dir.glob(File.join(gem_home, 'gems', 'shoryuken-*')).first
-    link_gem_files(gem_dir, File.join(dir, 'sandbox'))
+    sandbox_dir = File.join(dir, 'sandbox')
+    link_gem_files(gem_dir, sandbox_dir)
     env = installed_gem_env(gem_home)
+    # JRuby records the resolved file in $LOADED_FEATURES; MRI records the symlink it loaded through.
+    expected_loaded = File.join(RUBY_ENGINE == 'jruby' ? sandbox_dir : gem_dir, 'lib', 'shoryuken.rb')
 
     Shoryuken::Client.queues(queue).send_message(message_body: 'symlinked')
     marker = File.join(dir, 'worker_marker')
     loaded, active_job = run_until_processed(queue, write_worker(dir, queue, marker), marker, bin: bin, env: env)
-    assert_equal(File.join(gem_dir, 'lib', 'shoryuken.rb'), loaded)
-    assert(File.symlink?(loaded), "#{loaded} must be a symlink")
+    assert_equal(expected_loaded, loaded)
+    assert(File.symlink?(loaded), "#{loaded} must be a symlink") unless RUBY_ENGINE == 'jruby'
     assert_equal(nil, active_job)
 
     marker = File.join(dir, 'job_marker')
     SymlinkedGemJob.set(queue: queue).perform_later(marker)
     env = env.merge('RUBYOPT' => '-ractive_job')
     loaded, active_job = run_until_processed(queue, write_job(dir), marker, bin: bin, env: env)
-    assert_equal(File.join(gem_dir, 'lib', 'shoryuken.rb'), loaded)
+    assert_equal(expected_loaded, loaded)
     assert_equal('constant', active_job)
   end
 end
