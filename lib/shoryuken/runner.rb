@@ -89,8 +89,8 @@ module Shoryuken
     def load_environment(loader)
       loader.load
 
-      # Both files here require 'active_job', and JobWrapper registers itself for the default queue when it
-      # loads, so an application that does not use Active Job must not load them.
+      # The two files under lib/shoryuken/active_job require 'active_job', and JobWrapper registers itself
+      # for the default queue when it loads, so an application that does not use Active Job must not load them.
       GEM_LOADER.do_not_eager_load(File.join(GEM_LOADER.dirs.first, 'shoryuken', 'active_job'))
 
       GEM_LOADER.eager_load
