@@ -98,7 +98,8 @@ module Shoryuken
   )
 end
 
-# The runner eager loads this loader when it starts the server, so that worker threads never autoload gem files.
+# The runner eager loads this loader when it starts the server, so worker threads do not autoload gem files.
+# The runner excludes lib/shoryuken/active_job, so those files stay lazy.
 Shoryuken::GEM_LOADER = loader
 Shoryuken.private_constant :GEM_LOADER
 
