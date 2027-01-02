@@ -19,6 +19,15 @@
   - Text longer than 200 characters is cut and the cut is marked with `...`; a multi-line exception message from
     user code now logs as one escaped line
 
+- Fix: `shoryuken start` eager loads the gem's own files before the workers run
+  - A worker thread that autoloaded a gem file while another thread ran a plain `require` at the same time could
+    make Zeitwerk raise `NoMethodError: undefined method 'defined?' for nil`; seen in a stress test, not in a
+    running server
+  - The gem's files now load when the server starts, after the application is loaded: one start costs about
+    50 ms more on Ruby and about 100 ms on JRuby, part of which the server spent later anyway
+  - `require 'shoryuken'`, `shoryuken check`, `shoryuken sqs` and Rails consoles keep the lazy load and their
+    boot time
+
 - Breaking: the default shutdown `timeout` is 25 s instead of 8
   - A platform that waits less than 30 s after SIGTERM can kill the process before the 25 s are up: set
     `timeout: 8` or lower there, such as plain `docker stop` (10 s) or Fly.io (5 s)
