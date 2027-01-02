@@ -34,6 +34,14 @@
   message: the send carried `MessageDeduplicationId`, which a standard queue rejects; a new
   `MessageDeduplicationId` is now sent only when the target queue is FIFO
 
+- Breaking: `Shoryuken::InlineMessage` (inline executor) now answers the full public interface of `Shoryuken::Message`
+  - `message_attributes` values are `Aws::SQS::Types::MessageAttributeValue` instead of plain Hashes: code calling
+    Hash-only methods on them (`fetch`, `merge`) now raises `NoMethodError` and comparing a value with `==` to a
+    Hash is now false; `value[:string_value]` works on both
+  - `attributes` is `{}` instead of `nil`
+  - `change_visibility`, `visibility_timeout=`, `queue_url`, `client` and `data` are answered instead of raising
+    `NoMethodError`: the visibility operations do nothing and the readers return `nil`
+
 - Breaking: a repeated `-q`/`--queues` appends to the queue list instead of replacing it
   - `shoryuken start -q a -q b` now also processes the queues of the earlier `-q`: they were dropped and their
     messages stayed in SQS

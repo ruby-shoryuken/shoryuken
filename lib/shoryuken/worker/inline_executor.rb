@@ -24,16 +24,20 @@ module Shoryuken
           options = options.dup
           body = JSON.dump(body) if body.is_a?(Hash)
           queue_name = options.delete(:queue) || default_queue(worker_class)
+          # SQS returns typed attribute values: convert the plain Hashes so a worker reads them the same way under
+          # both executors.
           message_attributes = (options.delete(:message_attributes) || {}).merge(
             'shoryuken_class' => {
               string_value: worker_class.to_s,
               data_type: 'String'
             }
-          )
+          ).transform_values do |value|
+            value.is_a?(Hash) ? Aws::SQS::Types::MessageAttributeValue.new(value) : value
+          end
 
           sqs_msg = InlineMessage.new(
             body: body,
-            attributes: nil,
+            attributes: {},
             md5_of_body: nil,
             md5_of_message_attributes: nil,
             message_attributes: message_attributes,
