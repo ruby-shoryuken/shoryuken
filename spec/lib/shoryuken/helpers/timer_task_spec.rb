@@ -228,7 +228,10 @@ RSpec.describe Shoryuken::Helpers::TimerTask do
       end
 
       timer.execute
-      sleep(0.15)
+      # The first stubbed #warn is slow on JRuby, so a fixed window can miss the
+      # second tick; the deadline only bounds the wait.
+      deadline = Time.now + 1
+      sleep(0.01) while error_count < 2 && Time.now < deadline
       timer.kill
 
       error_output = captured_stderr.string
@@ -249,7 +252,10 @@ RSpec.describe Shoryuken::Helpers::TimerTask do
       allow_any_instance_of(Object).to receive(:warn)
 
       timer.execute
-      sleep(0.15)
+      # The first stubbed #warn is slow on JRuby, so a fixed window can miss the
+      # second tick; the deadline only bounds the wait.
+      deadline = Time.now + 1
+      sleep(0.01) while execution_count < 2 && Time.now < deadline
       timer.kill
 
       expect(execution_count).to be >= 2 # Should continue after first error
@@ -320,7 +326,10 @@ RSpec.describe Shoryuken::Helpers::TimerTask do
       timer.kill
     end
 
-    it 'starts one timer thread when a second execute runs between the running check and its set' do
+    it(
+      'starts one timer thread when a second execute runs between the running check and its set',
+      skip: RUBY_ENGINE == 'jruby' && 'JRuby fires no TracePoint :line events without --debug; --debug hangs this spec'
+    ) do
       timer = described_class.new(execution_interval: 0.1) {}
       source = described_class.instance_method(:execute).source_location.first
       set_line = File.readlines(source).index { |line| line.strip == '@running = true' } + 1
