@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+- Fix: the first FIFO sends from several threads no longer raise `NotImplementedError` on JRuby
+  - Threads that sent FIFO messages at the same time could fail while racing to load `Digest::SHA256`,
+    used for content-based deduplication; the gem now requires `digest/sha2` up front
+
 - Fix: signals that arrive together on JRuby are no longer lost, and the process can no longer hang after `USR1`
   - The runner wrote each signal name to its signal pipe with `IO#puts`, which on JRuby writes the name and the
     newline separately while each signal runs on its own thread: two signals arriving together corrupted each

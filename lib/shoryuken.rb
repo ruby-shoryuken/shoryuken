@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'aws-sdk-sqs'
+require 'digest/sha2'
 require 'erb'
 require 'json'
 require 'logger'
