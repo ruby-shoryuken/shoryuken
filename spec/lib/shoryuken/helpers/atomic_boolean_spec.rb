@@ -133,7 +133,6 @@ RSpec.describe Shoryuken::Helpers::AtomicBoolean do
     it 'handles mixed concurrent operations correctly' do
       boolean = described_class.new(false)
       threads = []
-      results = []
 
       # Multiple threads setting to true and false
       10.times do
@@ -146,13 +145,17 @@ RSpec.describe Shoryuken::Helpers::AtomicBoolean do
       end
 
       # Reader threads
-      5.times do
-        threads << Thread.new do
-          100.times { results << boolean.value }
+      # Each thread returns its own results: Array#<< is not thread-safe on JRuby
+      readers = 5.times.map do
+        Thread.new do
+          local_results = []
+          100.times { local_results << boolean.value }
+          local_results
         end
       end
 
       threads.each(&:join)
+      results = readers.flat_map(&:value)
 
       # All read values should be valid booleans
       expect(results).to all(satisfy { |v| v == true || v == false })

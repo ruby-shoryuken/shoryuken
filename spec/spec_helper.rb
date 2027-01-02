@@ -37,7 +37,8 @@ require 'shoryuken'
 require 'json'
 require 'securerandom'
 
-unless ENV['SIMPLECOV_DISABLED']
+# Coverage runs only on Ruby 4.1. The Gemfile does not install SimpleCov on other versions
+if RUBY_ENGINE == 'ruby' && RUBY_VERSION.start_with?('4.1.') && !ENV['SIMPLECOV_DISABLED']
   require 'simplecov'
   SimpleCov.start do
     skip '/spec/'
@@ -93,7 +94,20 @@ if Signal.list.key?('USR1')
   end
 end
 
+# Makes Process.clock_gettime(Process::CLOCK_MONOTONIC) return what the block gives, so examples can advance the
+# monotonic clock by hand; other clocks keep their real value.
+module MonotonicClockHelper
+  def stub_monotonic_clock
+    real = Process.method(:clock_gettime)
+    allow(Process).to receive(:clock_gettime) do |clock_id, *args|
+      clock_id == Process::CLOCK_MONOTONIC ? yield : real.call(clock_id, *args)
+    end
+  end
+end
+
 RSpec.configure do |config|
+  config.include MonotonicClockHelper
+
   config.before do
     Shoryuken::Client.class_variable_set :@@queues, {}
 

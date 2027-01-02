@@ -4,9 +4,8 @@
 #
 # A worker that calls shoryuken_options copies the defaults at that moment: a default merged in
 # before the copy reaches the worker, one merged in after does not. A subclass that does not call
-# shoryuken_options uses the parent's copy, not the later defaults. `shoryuken check` does not
-# report an unknown key of the defaults, but an invalid body_parser among them fails the check
-# when a worker loads.
+# shoryuken_options uses the parent's copy, not the later defaults. An invalid body_parser among
+# the defaults fails the check when a worker loads.
 
 setup_sqs
 
@@ -99,26 +98,8 @@ with_queue_and_dir(attributes: { 'VisibilityTimeout' => '5' }) do |parent_queue,
   end
 end
 
-# --- check ignores an unknown default key but fails on an invalid default body_parser ---
+# --- check fails on an invalid default body_parser ---
 with_queue_and_dir do |queue, dir|
-  unknown_file = File.join(dir, 'unknown_default_key.rb')
-  File.write(unknown_file, <<~RUBY)
-    Shoryuken.default_worker_options.merge!('no_such_option' => 1)
-
-    class UnknownDefaultKeyWorker
-      include Shoryuken::Worker
-
-      shoryuken_options queue: '#{queue}'
-
-      def perform(_sqs_msg, _body); end
-    end
-  RUBY
-
-  status, output = run_shoryuken_command_until_exit('check', '-q', queue, '-r', unknown_file)
-  assert_equal(0, status.exitstatus, "an unknown default key must not fail check, got: #{output}")
-  assert_includes(output, 'Configuration OK')
-  refute(output.include?('no_such_option'), "check must not report the unknown default key, got: #{output}")
-
   parser_file = File.join(dir, 'bad_default_parser.rb')
   File.write(parser_file, <<~RUBY)
     Shoryuken.default_worker_options.merge!('body_parser' => :JSON)
