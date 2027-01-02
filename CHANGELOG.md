@@ -23,8 +23,8 @@
   - A worker thread that autoloaded a gem file while another thread ran a plain `require` at the same time could
     make Zeitwerk raise `NoMethodError: undefined method 'defined?' for nil`; seen in a stress test, not in a
     running server
-  - The gem's files now load when the server starts, after the application is loaded: one start costs about
-    50 ms more on Ruby and about 100 ms on JRuby, part of which the server spent later anyway
+  - The gem's files now load when the server starts, after the application is loaded: the eager load costs
+    about 50 ms on Ruby and about 100 ms on JRuby once per start, part of which the server spent later anyway
   - `require 'shoryuken'`, `shoryuken check`, `shoryuken sqs` and Rails consoles keep the lazy load and their
     boot time
 
