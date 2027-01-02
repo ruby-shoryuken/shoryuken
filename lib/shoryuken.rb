@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require 'aws-sdk-sqs'
-# FIFO deduplication uses Digest::SHA256; load it here so worker threads never race to load it.
 require 'digest/sha2'
 require 'erb'
 require 'json'
