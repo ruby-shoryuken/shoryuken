@@ -21,15 +21,15 @@ class DataCollector
     LOCK = Monitor.new
     private_constant :LOCK
 
-    # What these lists cover: the mutators, the dot reads, the index read, `-` and
-    # the `to_s` that string interpolation calls. Two calls stay unlocked: a
-    # comparison from the other side (`expected == DT[:x]`) and a destructuring
-    # assignment (`a, b = DT[:x]`) both read the array without this lock.
+    # The lists cover the calls the scenarios make on a collected value, except
+    # `expected == DT[:x]` and a destructuring assignment (`a, b = DT[:x]`), which
+    # read the array through their own receiver. An external enumerator
+    # (`DT[:x].each.next`) is not supported: its fiber would keep this lock.
     MUTATORS = %i[<< concat delete clear].freeze
     READS = %i[
-      [] - all? any? compact count drop each each_cons empty? filter_map find
-      first flatten group_by include? inspect last map max reject reverse select
-      size sort sort_by sum to_a to_h to_s transpose uniq
+      [] - == all? any? compact count drop each each_cons each_index empty?
+      filter_map find first flatten group_by include? index inspect last map max
+      reject reverse select size sort sort_by sum to_a to_h to_s transpose uniq
     ].freeze
     private_constant :MUTATORS, :READS
 
