@@ -91,6 +91,55 @@ RSpec.describe Shoryuken::Options do
     end
   end
 
+  describe '.add_group merges a group that already exists' do
+    it 'overrides the stored values with the ones it passes' do
+      subject.add_group('group1', 5, delay: 6)
+      subject.add_group('group1', 9, delay: 8)
+
+      expect(subject.groups['group1'][:concurrency]).to eq(9)
+      expect(subject.groups['group1'][:delay]).to eq(8)
+    end
+
+    it 'keeps the stored values for the arguments it does not pass' do
+      subject.add_group('group1', 5, delay: 6)
+      subject.add_group('group1', 9)
+
+      expect(subject.groups['group1'][:concurrency]).to eq(9)
+      expect(subject.groups['group1'][:delay]).to eq(6)
+    end
+
+    it 'keeps the stored polling_strategy when it passes none' do
+      subject.add_group('default', 5, polling_strategy: 'StrictPriority')
+      subject.add_group('default')
+
+      expect(subject.groups['default'][:polling_strategy]).to eq('StrictPriority')
+    end
+
+    it 'stores the Symbol :default under the String default, as one group' do
+      subject.add_group(:default, 5)
+
+      expect(subject.groups.keys).to eq(['default'])
+      expect(subject.groups['default'][:concurrency]).to eq(5)
+    end
+
+    it 'adds queues of the Symbol :default group to the String one' do
+      subject.add_group('default', 5)
+      subject.add_queue('queue1', 2, :default)
+
+      expect(subject.groups['default'][:queues]).to eq(%w[queue1 queue1])
+      expect(subject.queue_group('queue1')).to eq('default')
+    end
+
+    it 'overrides the values of an existing default group with the ones it passes' do
+      subject.add_group('default', 25, delay: 6)
+      subject.add_group(:default, 5, polling_strategy: 'StrictPriority')
+
+      expect(subject.groups['default'][:concurrency]).to eq(5)
+      expect(subject.groups['default'][:delay]).to eq(6)
+      expect(subject.groups['default'][:polling_strategy]).to eq('StrictPriority')
+    end
+  end
+
   describe '#queue_group' do
     before do
       subject.add_group('group1', 5)
@@ -349,6 +398,18 @@ RSpec.describe Shoryuken::Options do
       expect(subject.delay('group1')).to eq(Shoryuken.options[:delay])
       expect(subject.delay('group2')).to eq(5.0)
     end
+
+    specify 'the Symbol :default group is stored and read as default' do
+      subject.add_group(:default, 25, delay: 3)
+
+      expect(subject.delay('default')).to eq(3.0)
+    end
+
+    specify 'delay answers under the Symbol name too' do
+      subject.add_group(:default, 25, delay: 4)
+
+      expect(subject.delay(:default)).to eq(4.0)
+    end
   end
 
   describe '.ungrouped_queues' do
@@ -495,6 +556,158 @@ RSpec.describe Shoryuken::Options do
       Shoryuken.receive_message_opts_for('queue1', 'group1')[:max_number_of_messages] = 1
 
       expect(Shoryuken.sqs_client_receive_message_opts['queue1']).to eq(visibility_timeout: 10)
+    end
+  end
+
+  describe 'a Symbol :default receive options entry' do
+    it 'is stored under the default key, over the entry the global setter wrote' do
+      Shoryuken.sqs_client_receive_message_opts = { wait_time_seconds: 1 }
+
+      Shoryuken.sqs_client_receive_message_opts[:default] = { wait_time_seconds: 2 }
+
+      expect(Shoryuken.sqs_client_receive_message_opts).to eq('default' => { wait_time_seconds: 2 })
+    end
+
+    it 'makes the entry apply to the default group through the plain lookup' do
+      Shoryuken.sqs_client_receive_message_opts[:default] = { wait_time_seconds: 2 }
+
+      expect(Shoryuken.receive_message_opts_for('queue1', 'default')).to eq(wait_time_seconds: 2)
+    end
+
+    it 'prefers the queue entry over the default entry' do
+      Shoryuken.sqs_client_receive_message_opts[:default] = { wait_time_seconds: 2 }
+      Shoryuken.sqs_client_receive_message_opts['queue1'] = { visibility_timeout: 5 }
+
+      expect(Shoryuken.receive_message_opts_for('queue1', 'default')).to eq(visibility_timeout: 5)
+    end
+
+    it 'does not apply the default entry to another group' do
+      Shoryuken.sqs_client_receive_message_opts[:default] = { wait_time_seconds: 2 }
+
+      expect(Shoryuken.receive_message_opts_for('queue1', 'group1')).to eq({})
+    end
+
+    it 'is stored under the default key by store too' do
+      Shoryuken.sqs_client_receive_message_opts.store(:default, { wait_time_seconds: 2 })
+
+      expect(Shoryuken.sqs_client_receive_message_opts).to eq('default' => { wait_time_seconds: 2 })
+    end
+
+    it 'is stored under the default key by merge! too, keeping the other entries' do
+      Shoryuken.sqs_client_receive_message_opts['queue1'] = { visibility_timeout: 1 }
+
+      Shoryuken.sqs_client_receive_message_opts.merge!(
+        'queue1' => { visibility_timeout: 5 }, default: { wait_time_seconds: 2 }
+      )
+
+      expect(Shoryuken.sqs_client_receive_message_opts).to eq(
+        'queue1' => { visibility_timeout: 5 }, 'default' => { wait_time_seconds: 2 }
+      )
+    end
+
+    %i[merge! update].each do |method_name|
+      it "is stored under the default key by #{method_name} with several hashes, the last one winning" do
+        Shoryuken.sqs_client_receive_message_opts.public_send(
+          method_name,
+          { default: { wait_time_seconds: 1 }, 'queue1' => { visibility_timeout: 5 } },
+          { default: { wait_time_seconds: 2 } }
+        )
+
+        expect(Shoryuken.sqs_client_receive_message_opts).to eq(
+          'queue1' => { visibility_timeout: 5 }, 'default' => { wait_time_seconds: 2 }
+        )
+      end
+
+      it "is combined with the stored default entry by the block of #{method_name}" do
+        Shoryuken.sqs_client_receive_message_opts[:default] = { wait_time_seconds: 1 }
+
+        Shoryuken.sqs_client_receive_message_opts.public_send(
+          method_name,
+          { default: { max_number_of_messages: 3 } }
+        ) { |_key, old, new| old.merge(new) }
+
+        expect(Shoryuken.sqs_client_receive_message_opts).to eq(
+          'default' => { wait_time_seconds: 1, max_number_of_messages: 3 }
+        )
+      end
+
+      it "is kept by #{method_name} without arguments" do
+        Shoryuken.sqs_client_receive_message_opts[:default] = { wait_time_seconds: 1 }
+
+        expect(Shoryuken.sqs_client_receive_message_opts.public_send(method_name)).to eq(
+          'default' => { wait_time_seconds: 1 }
+        )
+      end
+    end
+
+    it 'is stored under the default key by update too' do
+      Shoryuken.sqs_client_receive_message_opts.update(default: { wait_time_seconds: 2 })
+
+      expect(Shoryuken.sqs_client_receive_message_opts).to eq('default' => { wait_time_seconds: 2 })
+    end
+
+    it 'is stored under the default key by replace too, dropping the other entries' do
+      Shoryuken.sqs_client_receive_message_opts['queue1'] = { visibility_timeout: 1 }
+
+      Shoryuken.sqs_client_receive_message_opts.replace(default: { wait_time_seconds: 2 })
+
+      expect(Shoryuken.sqs_client_receive_message_opts).to eq('default' => { wait_time_seconds: 2 })
+      expect(Shoryuken.sqs_client_receive_message_opts[:default]).to eq(wait_time_seconds: 2)
+    end
+
+    it 'loses to a later String default entry in the same replace' do
+      Shoryuken.sqs_client_receive_message_opts.replace(
+        default: { wait_time_seconds: 2 }, 'default' => { wait_time_seconds: 1 }
+      )
+
+      expect(Shoryuken.sqs_client_receive_message_opts).to eq('default' => { wait_time_seconds: 1 })
+    end
+
+    it 'answers the default entry when read under the Symbol key' do
+      Shoryuken.sqs_client_receive_message_opts[:default] = { wait_time_seconds: 2 }
+
+      expect(Shoryuken.sqs_client_receive_message_opts[:default]).to eq(wait_time_seconds: 2)
+    end
+
+    it 'answers the Symbol key on a hash that never saw replace' do
+      opts = Shoryuken::ReceiveMessageOpts.new
+      opts[:default] = { wait_time_seconds: 2 }
+
+      expect(opts[:default]).to eq(wait_time_seconds: 2)
+    end
+
+    it 'answers the entry the global setter wrote when read under the Symbol key' do
+      Shoryuken.sqs_client_receive_message_opts = { wait_time_seconds: 1 }
+
+      expect(Shoryuken.sqs_client_receive_message_opts[:default]).to eq(wait_time_seconds: 1)
+    end
+
+    it 'supports building the entry with the default operator and writing into it' do
+      Shoryuken.sqs_client_receive_message_opts[:default] ||= {}
+      Shoryuken.sqs_client_receive_message_opts[:default][:wait_time_seconds] = 7
+
+      expect(Shoryuken.receive_message_opts_for('queue1', 'default')).to eq(wait_time_seconds: 7)
+    end
+
+    it 'supports merging into the entry read back under the Symbol key' do
+      Shoryuken.sqs_client_receive_message_opts[:default] = {}
+      Shoryuken.sqs_client_receive_message_opts[:default].merge!(wait_time_seconds: 7)
+
+      expect(Shoryuken.receive_message_opts_for('queue1', 'default')).to eq(wait_time_seconds: 7)
+    end
+
+    it 'still answers no options for a name that has none' do
+      Shoryuken.sqs_client_receive_message_opts[:default] = { wait_time_seconds: 2 }
+
+      expect(Shoryuken.sqs_client_receive_message_opts['queue1']).to be_nil
+    end
+
+    it 'loses to a global setter called after it, the last write winning' do
+      Shoryuken.sqs_client_receive_message_opts[:default] = { wait_time_seconds: 2 }
+
+      Shoryuken.sqs_client_receive_message_opts = { wait_time_seconds: 1 }
+
+      expect(Shoryuken.receive_message_opts_for('queue1', 'default')).to eq(wait_time_seconds: 1)
     end
   end
 
@@ -692,6 +905,22 @@ RSpec.describe Shoryuken::Options do
 
       specify do
         expect(Shoryuken.polling_strategy('custom_group')).to eq Baz
+      end
+    end
+
+    context 'when the default group was added as the Symbol :default' do
+      before do
+        Shoryuken.groups.clear
+        Shoryuken.options[:polling_strategy] = 'StrictPriority'
+        Shoryuken.add_group(:default, 25)
+      end
+
+      specify 'the group inherits the global strategy' do
+        expect(Shoryuken.polling_strategy('default')).to eq Shoryuken::Polling::StrictPriority
+      end
+
+      specify 'the group answers under the Symbol name too' do
+        expect(Shoryuken.polling_strategy(:default)).to eq Shoryuken::Polling::StrictPriority
       end
     end
   end

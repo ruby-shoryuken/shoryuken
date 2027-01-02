@@ -1076,6 +1076,67 @@ RSpec.describe Shoryuken::EnvironmentLoader do
     end
   end
 
+  describe '#parse_queues merges a default group written under groups:' do
+    before do
+      allow(subject).to receive(:initialize_rails)
+      allow(subject).to receive(:prefix_active_job_queue_names)
+      allow(subject).to receive(:require_workers)
+      allow(subject).to receive(:validate_queues)
+      allow(subject).to receive(:validate_workers)
+      allow(subject).to receive(:patch_deprecated_workers)
+    end
+
+    specify 'a groups: default: is keyed default and inherits the global polling strategy' do
+      Shoryuken.options[:polling_strategy] = 'StrictPriority'
+      Shoryuken.options[:groups] = { default: { queues: ['queue1'] } }
+      subject.load
+
+      expect(Shoryuken.groups.keys).to eq(['default'])
+      expect(Shoryuken.groups['default'][:queues]).to eq(%w[queue1])
+      expect(Shoryuken.polling_strategy('default')).to eq Shoryuken::Polling::StrictPriority
+    end
+
+    specify 'queues: and groups: default: become one group with the settings written on the group' do
+      Shoryuken.options[:concurrency] = 10
+      Shoryuken.options[:queues] = ['queue1']
+      Shoryuken.options[:groups] = {
+        default: { concurrency: 5, polling_strategy: 'StrictPriority', queues: ['queue2'] }
+      }
+      subject.load
+
+      expect(Shoryuken.groups.keys).to eq(['default'])
+      expect(Shoryuken.groups['default'][:concurrency]).to eq(5)
+      expect(Shoryuken.groups['default'][:queues]).to eq(%w[queue1 queue2])
+      expect(Shoryuken.polling_strategy('default')).to eq Shoryuken::Polling::StrictPriority
+    end
+
+    specify 'an invalid global polling strategy fails check when the default group comes from groups:' do
+      Shoryuken.options[:polling_strategy] = 'NoSuchStrategy'
+      Shoryuken.options[:groups] = { default: { queues: ['queue1'] } }
+
+      expect { subject.check }
+        .to raise_error(Shoryuken::Errors::InvalidPollingStrategyError, /polling_strategy needs to be/)
+    end
+
+    specify 'an invalid global polling strategy passes check when the default group has its own strategy' do
+      Shoryuken.options[:polling_strategy] = 'NoSuchStrategy'
+      Shoryuken.options[:queues] = ['queue1']
+      Shoryuken.options[:groups] = { default: { polling_strategy: 'StrictPriority', queues: ['queue2'] } }
+
+      expect { subject.check }.not_to raise_error
+    end
+
+    specify 'a default group added before the queues: option keeps its concurrency' do
+      Shoryuken.add_group('default', 5)
+      Shoryuken.options[:concurrency] = 10
+      Shoryuken.options[:queues] = ['queue1']
+      subject.load
+
+      expect(Shoryuken.groups['default'][:concurrency]).to eq(5)
+      expect(Shoryuken.groups['default'][:queues]).to eq(%w[queue1])
+    end
+  end
+
   describe '#prefix_active_job_queue_names' do
     before do
       allow(subject).to receive(:initialize_rails)

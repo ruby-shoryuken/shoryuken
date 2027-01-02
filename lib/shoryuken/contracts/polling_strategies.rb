@@ -25,14 +25,15 @@ module Shoryuken
           false
         end
 
-        # Checks whether the global strategy is in use: the default group uses it when the options set
-        # top-level queues or {Options#add_group} added that group without a strategy of its own
+        # Checks whether the global strategy is in use: the default group uses it when it exists without a
+        # strategy of its own; the top-level queues option creates that group
         #
         # @param data [Hash] the options
         # @return [Boolean] true when a group resolves to the global strategy
         def global_in_use?(data)
-          data[:queues].to_a.any? ||
-            (Shoryuken.groups.key?('default') && Shoryuken.groups['default'][:polling_strategy].nil?)
+          return Shoryuken.groups['default'][:polling_strategy].nil? if Shoryuken.groups.key?('default')
+
+          data[:queues].to_a.any?
         end
       end
 

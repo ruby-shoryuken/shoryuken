@@ -29,6 +29,16 @@ RSpec.describe Shoryuken::Launcher do
     allow(second_group_manager).to receive(:killed_messages).and_return([])
   end
 
+  describe 'a Symbol :default receive options entry' do
+    it 'applies when written after the launcher was built' do
+      Shoryuken::Launcher.new
+
+      Shoryuken.sqs_client_receive_message_opts[:default] = { wait_time_seconds: 7 }
+
+      expect(Shoryuken.receive_message_opts_for(first_queue, 'default')).to eq(wait_time_seconds: 7)
+    end
+  end
+
   describe '#healthy?' do
     context 'when all groups have managers' do
       context 'when all managers are running' do

@@ -1,5 +1,22 @@
 ## [Unreleased]
 
+- Breaking: a `default` group written under `groups:` in the YAML file is now the same group as the `default` one
+  - It now gets the global `polling_strategy` and the global `sqs_client_receive_message_opts`, which it silently
+    ignored; a `polling_strategy` written on the group still wins over the global one
+  - `Shoryuken.groups` and the group name passed to hooks and polling strategies use the String `'default'`, not the
+    Symbol `:default`
+  - A file with both `queues:` and `groups: default:` now runs one default group holding both sets of queues, with
+    the `concurrency`, `delay` and `polling_strategy` written on the group
+  - An invalid global `polling_strategy` now fails `shoryuken check` and `start` when the default group comes from
+    `groups:` and sets no strategy of its own
+  - A receive options entry set under the Symbol `:default` key now applies to the default group whenever and
+    however it is written, also to the default group of a file with only `queues:`, which ignored it; it shares the
+    group's one entry with `sqs_client_receive_message_opts=` and the last write wins
+  - That entry is stored under `'default'`: `[:default]` still reads it, but `key?`, `fetch` and `delete` need
+    `'default'`
+  - `Shoryuken.polling_strategy` and `Shoryuken.delay` answer for the default group under either name
+  - `add_group` called again for an existing group now applies the values it passes instead of leaving the stored ones
+
 - Fix: the end of a job no longer cuts off a visibility extension in progress
   - `TimerTask#kill` no longer kills the timer thread inside a task call: on Ruby before 4.1.0, killing a
     thread waiting inside the AWS SDK's credentials refresh could leave the SQS calls already waiting on

@@ -275,7 +275,7 @@ module Shoryuken
     # @return [void]
     def parse_queues
       if Shoryuken.options[:queues].to_a.any?
-        Shoryuken.add_group('default', Shoryuken.options[:concurrency])
+        Shoryuken.add_group('default')
 
         Shoryuken.options[:queues].to_a.each do |queue, weight|
           parse_queue(queue, weight, 'default')

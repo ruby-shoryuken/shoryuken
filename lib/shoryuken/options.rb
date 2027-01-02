@@ -60,7 +60,9 @@ module Shoryuken
     # @return [Aws::SQS::Client] the SQS client instance
     attr_writer :default_worker_options, :sqs_client
 
-    # @return [Hash] options passed to SQS receive_message calls
+    # The options passed to SQS receive_message calls, keyed by queue or group name
+    #
+    # @return [ReceiveMessageOpts] the options
     attr_reader :sqs_client_receive_message_opts
 
     # Initializes a new Options instance with default values
@@ -76,7 +78,7 @@ module Shoryuken
       self.reloader = proc { |&block| block.call }
       self.enable_reloading ||= false
       # this is needed for keeping backward compatibility
-      @sqs_client_receive_message_opts ||= {}
+      @sqs_client_receive_message_opts ||= ReceiveMessageOpts.new
     end
 
     # Checks if ActiveJob is available
@@ -88,7 +90,9 @@ module Shoryuken
 
     # Adds a processing group with the specified concurrency and delay
     #
-    # @param group [String] the name of the group
+    # A group that already exists keeps its values, except for the ones this call passes explicitly.
+    #
+    # @param group [String, Symbol] the name of the group; the Symbol :default names the same group as 'default'
     # @param concurrency [Integer, nil] the number of concurrent workers for the group
     # @param delay [Float, nil] the number of seconds to pause a queue after an empty receive
     # @param polling_strategy [Class, String, nil] the polling strategy class for the group
@@ -99,26 +103,31 @@ module Shoryuken
         raise Errors::InvalidPollingStrategyError, "#{polling_strategy} is not a valid polling_strategy"
       end
 
-      concurrency ||= options[:concurrency]
-      delay ||= options[:delay]
-
-      # the ||= must stay the last expression: it is add_group's return value
+      group = group_name(group)
       @queue_group_index = nil
-      groups[group] ||= {
-        concurrency: concurrency,
-        delay: delay,
-        polling_strategy: polling_strategy,
+
+      group_options = groups[group] ||= {
+        concurrency: options[:concurrency],
+        delay: options[:delay],
+        polling_strategy: nil,
         queues: []
       }
+      # the `queues:` option creates the default group with the global values before the `groups:` option
+      # is parsed: a value written on the group itself wins over them
+      group_options[:concurrency] = concurrency if concurrency
+      group_options[:delay] = delay if delay
+      group_options[:polling_strategy] = polling_strategy if polling_strategy
+      group_options
     end
 
     # Adds a queue to a processing group with the specified weight
     #
     # @param queue [String] the name of the queue
     # @param weight [Integer] the weight (priority) of the queue
-    # @param group [String] the name of the group to add the queue to
+    # @param group [String, Symbol] the name of the group to add the queue to
     # @return [void]
     def add_queue(queue, weight, group)
+      group = group_name(group)
       weight.times do
         groups[group][:queues] << queue
       end
@@ -134,9 +143,10 @@ module Shoryuken
 
     # Returns the polling strategy class for a group
     #
-    # @param group [String] the name of the group
+    # @param group [String, Symbol] the name of the group
     # @return [Class] the polling strategy class to use
     def polling_strategy(group)
+      group = group_name(group)
       resolve_polling_strategy(
         groups[group].to_h[:polling_strategy] ||
         (group == 'default' ? options : options[:groups].to_h[group]).to_h[:polling_strategy]
@@ -170,10 +180,10 @@ module Shoryuken
 
     # Returns the polling delay for a group
     #
-    # @param group [String] the name of the group
+    # @param group [String, Symbol] the name of the group
     # @return [Float] the delay in seconds
     def delay(group)
-      groups[group].to_h.fetch(:delay, options[:delay]).to_f
+      groups[group_name(group)].to_h.fetch(:delay, options[:delay]).to_f
     end
 
     # Returns the SQS client, initializing a default one from {#aws_options} if needed
@@ -216,22 +226,23 @@ module Shoryuken
     #
     # @api private
     # @param queue [String] the queue name
-    # @param group [String, nil] the group the queue is fetched by
+    # @param group [String, Symbol, nil] the group the queue is fetched by
     # @return [Hash] a copy of the options, empty when none are set
     def receive_message_opts_for(queue, group)
       receive_message_opts_raw(queue, group).to_h.dup
     end
 
     # Returns the receive message options that apply to a queue: its own options, else the options of the
-    # given group. Does not copy the result.
+    # given group. Does not copy the result. Reads with fetch so the container's :default alias, which answers
+    # user reads of a missing key, never sits on this path.
     #
     # @api private
     # @param queue [String] the queue name
-    # @param group [String, nil] the group whose options apply when the queue has none
+    # @param group [String, Symbol, nil] the group whose options apply when the queue has none
     # @return [Hash, nil] the options, nil when neither the queue nor the group has any
     def receive_message_opts_raw(queue, group)
       opts = sqs_client_receive_message_opts
-      opts[queue] || opts[group]
+      opts.fetch(queue, nil) || opts.fetch(group, nil)
     end
 
     # Returns the name of the group a queue belongs to. The queue to group index is built once and reused:
@@ -461,6 +472,15 @@ module Shoryuken
     end
 
     private
+
+    # Returns the name a group is keyed by: a YAML `groups: default:` arrives as the Symbol :default after key
+    # symbolization, but it is the same group as the String 'default' that `queues:` and {#add_group} use
+    #
+    # @param group [String, Symbol] the group name as written
+    # @return [String] the name of the group in {#groups}
+    def group_name(group)
+      group == :default ? 'default' : group
+    end
 
     # Returns the value when it can run as a polling strategy, raising when it cannot
     #
