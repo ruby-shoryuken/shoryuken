@@ -13,6 +13,17 @@ module Shoryuken
 
       self.error_messages = load_error_messages('options')
 
+      # Settings Shoryuken reads only from Ruby code, so a config file key with one of these names is ignored
+      RUBY_ONLY_KEYS = %w[
+        cache_visibility_timeout
+        active_job_queue_name_prefixing
+        fifo_message_deduplication
+        active_job_fifo_message_deduplication
+        enable_reloading
+      ].freeze
+
+      private_constant :RUBY_ONLY_KEYS
+
       optional(:concurrency) { |value| value.is_a?(Integer) && value.positive? }
       optional(:delay) { |value| non_negative_number?(value) }
       optional(:timeout) { |value| value.nil? || (value.is_a?(Numeric) && value >= 0) }
@@ -63,20 +74,33 @@ module Shoryuken
       # @param data [Hash] the options
       # @return [void]
       def warn_unknown_keys(data)
-        unknown = (data.keys - known_keys(self.class)).map(&:to_s)
+        unknown = (data.keys - known_keys(self.class)).map { |key| [key.to_s, key] }
 
         groups = data[:groups]
         if groups.is_a?(Hash) || groups.is_a?(Array)
           groups.to_a.each do |name, group|
             next unless group.is_a?(Hash)
 
-            unknown.concat((group.keys - known_keys(Group)).map { |key| "groups.#{name}.#{key}" })
+            unknown.concat((group.keys - known_keys(Group)).map { |key| ["groups.#{name}.#{key}", key] })
           end
         end
 
-        unknown.each do |key|
-          logger.warn { "Unknown option '#{key}' is ignored; check it for a typo" }
+        unknown.each do |path, key|
+          logger.warn { unknown_key_warning(path, key) }
         end
+      end
+
+      # Builds the warning for one unknown key: a Ruby-only setting is set with its Ruby accessor, any other key
+      # is most likely a typo
+      #
+      # @param path [String] the key as displayed, with its group prefix inside a group
+      # @param key [Object] the key as written, which may not be a String
+      # @return [String] the warning
+      def unknown_key_warning(path, key)
+        name = key.to_s
+        return "Unknown option '#{path}' is ignored; check it for a typo" unless RUBY_ONLY_KEYS.include?(name)
+
+        "Option '#{path}' is ignored; set it in Ruby with Shoryuken.#{name} = ..."
       end
 
       # Lists the keys a contract has rules for
